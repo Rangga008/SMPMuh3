@@ -1,4 +1,4 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
 import '@fontsource-variable/plus-jakarta-sans';
 import 'katex/dist/katex.min.css';
@@ -20,6 +20,16 @@ export async function generateMetadata(): Promise<Metadata> {
     robots: { index: false, follow: false },
   };
 }
+
+// viewport-fit=cover WAJIB agar env(safe-area-inset-*) berfungsi di iPhone
+// (bar bawah ujian & dashboard tak tertutup home indicator). maximumScale
+// meredam zoom tak sengaja saat ujian di layar sentuh.
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  maximumScale: 1,
+  viewportFit: 'cover',
+};
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (

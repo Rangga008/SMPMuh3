@@ -28,8 +28,12 @@ import {
 import { primeAlarm, startAlarm, stopAlarm } from '@/lib/alarm';
 
 const LETTERS = 'ABCDE';
-const fmt = (sec: number) =>
-  `${String(Math.floor(sec / 3600)).padStart(2, '0')}:${String(Math.floor((sec % 3600) / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+const fmt = (sec: number) => {
+  const h = Math.floor(sec / 3600);
+  const mm = String(Math.floor((sec % 3600) / 60)).padStart(2, '0');
+  const ss = String(sec % 60).padStart(2, '0');
+  return h > 0 ? `${String(h).padStart(2, '0')}:${mm}:${ss}` : `${mm}:${ss}`;
+};
 
 /** Teks opsional-HTML (impor Word) — plain text dirender apa adanya, HTML lewat sanitize sisi server. */
 function Rich({ text, className }: { text: string; className?: string }) {
@@ -312,11 +316,17 @@ export default function CbtRunnerPage() {
     };
     const onVis = () => {
       if (document.visibilityState === 'hidden') report('tab-hidden', 'hidden');
-      else armed.current.hidden = true;
+      else {
+        armed.current.hidden = true;
+        // Siswa sudah KEMBALI — kepergian berikutnya insiden baru.
+        lastViolationAt.current = 0;
+      }
     };
     const onBlur = () => {
       if (blurTimer.current) clearTimeout(blurTimer.current);
-      blurTimer.current = setTimeout(() => report('blur', 'blur'), 1200);
+      // 400ms (sebelumnya 1200): intipan alt-tab kilat pun tetap tercatat —
+      // jendela yang benar-benar ditinggal tak mungkin kembali secepat itu.
+      blurTimer.current = setTimeout(() => report('blur', 'blur'), 400);
       if (maskTimer.current) clearTimeout(maskTimer.current);
       maskTimer.current = setTimeout(() => setObscured(true), 350);
     };
@@ -325,12 +335,18 @@ export default function CbtRunnerPage() {
       if (maskTimer.current) { clearTimeout(maskTimer.current); maskTimer.current = null; }
       setObscured(false);
       armed.current.blur = true;
+      // Kembali fokus — pelanggaran berikutnya insiden baru.
+      lastViolationAt.current = 0;
     };
     // Split-screen mengecilkan viewport drastis — terdeteksi walau fokus tak
     // berpindah. Baseline direset saat rotasi/perluasan agar tak salah tembak.
     if (!baseDim.current) baseDim.current = { w: window.innerWidth, h: window.innerHeight };
     // Jendela dibuka kecil sejak awal — laporkan sekali begitu ujian termuat.
     if (window.innerWidth < window.screen.width * 0.68) report('multi-window', 'mw');
+    // Sinkronkan ulang penyamaran dengan fokus AKTUAL — penting setelah resume
+    // dari blokir: jendela sudah fokus tapi tak ada event focus baru, mask bisa
+    // stuck menutupi soal selamanya bila hanya mengandalkan event.
+    setObscured(!document.hasFocus());
     const onResize = () => {
       const w = window.innerWidth, h = window.innerHeight;
       const b = baseDim.current!;
@@ -813,17 +829,20 @@ export default function CbtRunnerPage() {
   return (
     <main className="flex min-h-dvh flex-col bg-sand-50">
       {/* ---------- Top bar ---------- */}
-      <header className="sticky top-0 z-10 border-b border-sand-200 bg-white/95 px-4 py-3 backdrop-blur">
-        <div className="mx-auto flex max-w-5xl items-center gap-3">
-          <div className="min-w-0 flex-1">
+      <header className="sticky top-0 z-10 border-b border-sand-200 bg-white/95 px-3 py-2.5 backdrop-blur sm:px-4">
+        {/* flex-wrap: di HP sempit kontrol turun ke baris kedua utuh — judul
+            tak lagi terperas jadi beberapa huruf. min-w memastikan kolom
+            judul selalu kebagian ruang minimum yang masuk akal. */}
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-2.5 gap-y-1.5">
+          <div className="min-w-36 flex-1">
             <p className="truncate text-sm font-black text-sand-900">{session.exam.title}</p>
             <p className="truncate text-[11px] text-sand-500">{session.student.name} · {session.exam.subject}</p>
           </div>
-          <p className={`rounded-xl px-3 py-1.5 font-mono text-base font-black ${left < 300 ? 'animate-pulse bg-red-50 text-red-600' : 'bg-sand-100 text-sand-800'}`}>
+          <p className={`rounded-xl px-2.5 py-1.5 font-mono text-sm font-black sm:text-base ${left < 300 ? 'animate-pulse bg-red-50 text-red-600' : 'bg-sand-100 text-sand-800'}`}>
             ⏱ {fmt(left)}
           </p>
           {violations > 0 ? (
-            <span title="Pelanggaran tercatat" className="rounded-xl bg-amber-100 px-2.5 py-1.5 text-xs font-black text-amber-700">
+            <span title="Pelanggaran tercatat" className="rounded-xl bg-amber-100 px-2 py-1.5 text-xs font-black text-amber-700">
               ⚠ {violations}
             </span>
           ) : null}
@@ -905,7 +924,7 @@ export default function CbtRunnerPage() {
       {/* ---------- Bar navigasi bawah — pola aplikasi HP: kiri/kanan +
           penghitung navigasi di tengah; Kumpulkan tetap di atas kanan,
           tombol kanan berubah jadi Kumpulkan di soal terakhir ---------- */}
-      <nav className="fixed inset-x-0 bottom-0 z-10 border-t border-sand-200 bg-white/95 backdrop-blur">
+      <nav className="fixed inset-x-0 bottom-0 z-10 border-t border-sand-200 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
         <div className="mx-auto flex max-w-5xl items-stretch gap-2 px-3 py-2.5">
           <button
             type="button"
