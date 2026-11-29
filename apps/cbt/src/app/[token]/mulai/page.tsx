@@ -25,6 +25,7 @@ import {
   requestFullscreen,
   type ScreenLock,
 } from '@/lib/exam-guard';
+import { primeAlarm, startAlarm, stopAlarm } from '@/lib/alarm';
 
 const LETTERS = 'ABCDE';
 const fmt = (sec: number) =>
@@ -82,8 +83,13 @@ export default function CbtRunnerPage() {
   const [fsLost, setFsLost] = useState(false);
   const armed = useRef({ hidden: true, blur: true, fs: false, mw: true });
   const blurTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Throttle per-insiden lintas detektor — satu aksi keluar memicu BEBERAPA
+  // detektor sekaligus (blur + hidden + fs-exit) dalam hitungan detik; tanpa
+  // ini satu insiden tercatat 2-3 pelanggaran (bug yang sama seperti aplikasi).
+  const lastViolationAt = useRef(0);
   const baseDim = useRef<{ w: number; h: number } | null>(null);
   const [matchOpen, setMatchOpen] = useState<{ qid: string; index: number } | null>(null);
+  const [gridOpen, setGridOpen] = useState(false);
   const wakeLock = useRef<ScreenLock>(null);
   // ---- Antrean autosave per-soal + jangkar waktu ----
   const queueRef = useRef(new Map<string, QueueEntry>());
@@ -95,6 +101,7 @@ export default function CbtRunnerPage() {
     async (auto: boolean) => {
       if (submitted.current) return;
       submitted.current = true;
+      stopAlarm();
       void releaseWakeLock(wakeLock.current);
       wakeLock.current = null;
       void exitFullscreen();
@@ -285,6 +292,9 @@ export default function CbtRunnerPage() {
     const report = (kind: 'tab-hidden' | 'blur' | 'fullscreen-exit' | 'multi-window', arm: 'hidden' | 'blur' | 'fs' | 'mw') => {
       if (!armed.current[arm] || submitted.current) return;
       armed.current[arm] = false;
+      const nowTs = Date.now();
+      if (nowTs - lastViolationAt.current < 8000) return; // cluster satu insiden — hitung sekali
+      lastViolationAt.current = nowTs;
       reportViolation(token, kind)
         .then((r) => {
           setViolations(r.violations);
@@ -311,6 +321,8 @@ export default function CbtRunnerPage() {
     // Split-screen mengecilkan viewport drastis — terdeteksi walau fokus tak
     // berpindah. Baseline direset saat rotasi/perluasan agar tak salah tembak.
     if (!baseDim.current) baseDim.current = { w: window.innerWidth, h: window.innerHeight };
+    // Jendela dibuka kecil sejak awal — laporkan sekali begitu ujian termuat.
+    if (window.innerWidth < window.screen.width * 0.68) report('multi-window', 'mw');
     const onResize = () => {
       const w = window.innerWidth, h = window.innerHeight;
       const b = baseDim.current!;
@@ -319,7 +331,12 @@ export default function CbtRunnerPage() {
         armed.current.mw = true;
         return;
       }
-      if (w < b.w * 0.82 || h < b.h * 0.6) report('multi-window', 'mw');
+      // Patokan layar: peramban normal (maksimal/layar penuh) lebarnya selalu
+      // menyamai layar. Bila jendela jauh lebih sempit dari layar, pasti ada
+      // ruang di samping yang dipakai aplikasi lain — tertangkap bahkan bila
+      // siswa membuka peramban kecil sejak awal (bypass deteksi baseline).
+      const vsScreen = w < window.screen.width * 0.68;
+      if (w < b.w * 0.82 || h < b.h * 0.6 || vsScreen) report('multi-window', 'mw');
       else armed.current.mw = true;
     };
     const onFs = () => {
@@ -351,6 +368,40 @@ export default function CbtRunnerPage() {
       if (blurTimer.current) { clearTimeout(blurTimer.current); blurTimer.current = null; }
     };
   }, [paper, blocked, token, finish]);
+
+  // ---- Audio: browser mengunci playback sebelum ada interaksi — prime pada
+  // sentuhan/klik pertama siswa agar alarm pelanggaran nanti bisa berbunyi. ----
+  useEffect(() => {
+    if (!paper) return;
+    const prime = () => primeAlarm();
+    window.addEventListener('pointerdown', prime);
+    window.addEventListener('keydown', prime);
+    return () => {
+      window.removeEventListener('pointerdown', prime);
+      window.removeEventListener('keydown', prime);
+      stopAlarm();
+    };
+  }, [paper]);
+
+  // Alarm berbunyi selama modal peringatan tampil — berhenti saat siswa
+  // menekan "Saya Mengerti" (pola sama seperti aplikasi HP).
+  useEffect(() => {
+    if (warnInfo) startAlarm();
+    else stopAlarm();
+    return () => stopAlarm();
+  }, [warnInfo]);
+
+  // Layar blokir: alarm burst 10 detik — cukup memanggil pengawas tanpa
+  // membuat gaduh ruangan terus-menerus (siswa tak bisa menutupnya sendiri).
+  useEffect(() => {
+    if (!blocked) return;
+    startAlarm();
+    const t = setTimeout(() => stopAlarm(), 10_000);
+    return () => {
+      clearTimeout(t);
+      stopAlarm();
+    };
+  }, [blocked]);
 
   // ---- Penahan layar menyala (Wake Lock) — re-akuisisi saat kembali visible ----
   useEffect(() => {
@@ -384,12 +435,27 @@ export default function CbtRunnerPage() {
     const prevent = (e: Event) => e.preventDefault();
     const prevOverscroll = document.documentElement.style.overscrollBehavior;
     document.documentElement.style.overscrollBehavior = 'contain';
-    for (const ev of ['copy', 'cut', 'contextmenu', 'selectstart'] as const) {
+    for (const ev of ['copy', 'cut', 'contextmenu', 'selectstart', 'dragstart'] as const) {
       document.addEventListener(ev, prevent);
     }
+    // Blokir jalan pintas devtools / simpan / cetak / lihat-sumber — penghalang
+    // tingkat pertama; bukan pengaman mutlak (aturan browser), tapi menutup
+    // jalur termudah mengutak-atik halaman.
+    const onKey = (e: KeyboardEvent) => {
+      const k = e.key.toLowerCase();
+      if (
+        e.key === 'F12' ||
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && ['i', 'j', 'c', 'k'].includes(k)) ||
+        ((e.ctrlKey || e.metaKey) && !e.shiftKey && ['u', 's', 'p'].includes(k))
+      ) {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener('keydown', onKey);
     return () => {
       document.documentElement.style.overscrollBehavior = prevOverscroll;
-      for (const ev of ['copy', 'cut', 'contextmenu', 'selectstart'] as const) {
+      window.removeEventListener('keydown', onKey);
+      for (const ev of ['copy', 'cut', 'contextmenu', 'selectstart', 'dragstart'] as const) {
         document.removeEventListener(ev, prevent);
       }
     };
@@ -743,7 +809,7 @@ export default function CbtRunnerPage() {
         </button>
       ) : null}
 
-      <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 p-4 lg:flex-row">
+      <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 p-4 pb-24 lg:flex-row">
         {/* ---------- Soal ---------- */}
         <section className="flex-1 rounded-3xl border border-sand-200 bg-white p-5 sm:p-6">
           <div className="mb-4 flex items-center justify-between">
@@ -767,18 +833,10 @@ export default function CbtRunnerPage() {
           <Rich text={q.prompt ?? ''} className="mb-5 whitespace-pre-line text-[15px] font-medium leading-relaxed text-sand-900" />
           <MediaImgs media={q.media} />
           {body(q)}
-          <div className="mt-6 flex justify-between">
-            <Button variant="outline" disabled={cur === 0} onClick={() => setCur((c) => c - 1)}>← Sebelumnya</Button>
-            {cur < total - 1 ? (
-              <Button variant="outline" onClick={() => setCur((c) => c + 1)}>Berikutnya →</Button>
-            ) : (
-              <Button onClick={() => setConfirmSubmit(true)}>Kumpulkan ✓</Button>
-            )}
-          </div>
         </section>
 
         {/* ---------- Navigasi nomor ---------- */}
-        <aside className="w-full shrink-0 lg:w-64">
+        <aside className="hidden w-64 shrink-0 lg:block">
           <div className="rounded-3xl border border-sand-200 bg-white p-4">
             <p className="mb-3 text-xs font-black uppercase tracking-wide text-sand-400">
               Navigasi — {doneCount}/{total} terjawab
@@ -808,6 +866,83 @@ export default function CbtRunnerPage() {
           </div>
         </aside>
       </div>
+
+      {/* ---------- Bar navigasi bawah — pola aplikasi HP: kiri/kanan +
+          penghitung navigasi di tengah; Kumpulkan tetap di atas kanan,
+          tombol kanan berubah jadi Kumpulkan di soal terakhir ---------- */}
+      <nav className="fixed inset-x-0 bottom-0 z-10 border-t border-sand-200 bg-white/95 backdrop-blur">
+        <div className="mx-auto flex max-w-5xl items-stretch gap-2 px-3 py-2.5">
+          <button
+            type="button"
+            disabled={cur === 0}
+            onClick={() => setCur((c) => c - 1)}
+            className="flex min-h-11 flex-[5] items-center justify-center gap-1 rounded-xl border border-sand-200 bg-white px-2 text-xs font-bold text-sand-700 transition hover:border-sand-300 disabled:opacity-40"
+          >
+            <span aria-hidden className="text-base leading-none">‹</span> Sebelumnya
+          </button>
+          <button
+            type="button"
+            onClick={() => setGridOpen(true)}
+            className="flex min-h-11 flex-[3] items-center justify-center gap-1.5 rounded-xl border border-sand-200 bg-white px-2 text-sm font-black text-sand-800 transition hover:border-sand-300"
+            aria-label="Navigasi nomor soal"
+          >
+            <span aria-hidden className="text-base leading-none">▦</span> {doneCount}/{total}
+          </button>
+          {cur < total - 1 ? (
+            <button
+              type="button"
+              onClick={() => setCur((c) => c + 1)}
+              className="flex min-h-11 flex-[5] items-center justify-center gap-1 rounded-xl bg-primary-600 px-2 text-xs font-bold text-white transition hover:bg-primary-700"
+            >
+              Berikutnya <span aria-hidden className="text-base leading-none">›</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmSubmit(true)}
+              className="flex min-h-11 flex-[5] items-center justify-center gap-1 rounded-xl bg-emerald-600 px-2 text-xs font-bold text-white transition hover:bg-emerald-700"
+            >
+              Kumpulkan <span aria-hidden>✓</span>
+            </button>
+          )}
+        </div>
+      </nav>
+
+      {/* ---------- Sheet navigasi nomor (mobile) — grid besar, tutup
+          otomatis setelah memilih ---------- */}
+      {gridOpen ? (
+        <div className="fixed inset-0 z-30 flex items-end justify-center bg-sand-950/50 sm:items-center sm:p-4" onClick={() => setGridOpen(false)}>
+          <div className="w-full max-w-md rounded-t-3xl bg-white p-5 shadow-card sm:rounded-3xl" onClick={(e) => e.stopPropagation()}>
+            <p className="text-xs font-black uppercase tracking-wide text-sand-400">
+              Navigasi Soal — {doneCount}/{total} terjawab
+            </p>
+            <div className="mt-4 grid max-h-[55vh] grid-cols-6 gap-2 overflow-y-auto sm:grid-cols-8">
+              {paper.questions.map((qq, i) => (
+                <button
+                  key={qq.id}
+                  type="button"
+                  onClick={() => { setCur(i); setGridOpen(false); }}
+                  className={`grid aspect-square place-items-center rounded-lg text-xs font-black transition ${
+                    i === cur
+                      ? 'bg-primary-700 text-white'
+                      : answered(qq)
+                        ? 'bg-emerald-100 text-emerald-700'
+                        : 'bg-sand-100 text-sand-400 hover:bg-sand-200'
+                  }`}
+                >
+                  {i + 1}
+                </button>
+              ))}
+            </div>
+            <div className="mt-3 flex items-center gap-3 text-[10px] text-sand-400">
+              <span><span className="mr-1 inline-block size-2.5 rounded bg-emerald-100 align-middle" /> terjawab</span>
+              <span><span className="mr-1 inline-block size-2.5 rounded bg-sand-100 align-middle" /> kosong</span>
+              <span><span className="mr-1 inline-block size-2.5 rounded bg-primary-700 align-middle" /> aktif</span>
+            </div>
+            <Button variant="outline" className="mt-4 w-full" onClick={() => setGridOpen(false)}>Tutup</Button>
+          </div>
+        </div>
+      ) : null}
 
       {/* ---------- Pilih pasangan menjodohkan — dropdown custom, tanpa
           <select> native (pickernya mencuri fokus jendela & menyulitkan
