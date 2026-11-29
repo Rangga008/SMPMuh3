@@ -40,23 +40,19 @@ export default function CbtDashboardPage() {
           </div>
         ) : null}
 
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          {[
-            { href: '/dashboard/masuk', icon: '🔑', label: 'Kode Ujian', sub: 'Masuk ujian' },
-            { href: '/dashboard/jadwal', icon: '📅', label: 'Jadwal', sub: `${upcoming.length} akan datang` },
-            { href: '/dashboard/riwayat', icon: '📋', label: 'Riwayat', sub: `${(login.history ?? []).length} selesai` },
-            { href: '/dashboard/profil', icon: '👤', label: 'Profil', sub: 'Akun saya' },
-          ].map((m) => (
-            <Link
-              key={m.href}
-              href={m.href}
-              className="flex flex-col items-center gap-1.5 rounded-3xl border border-sand-200 bg-white p-4 text-center shadow-card transition hover:border-primary-300 hover:shadow-lift"
-            >
-              <span aria-hidden="true" className="text-2xl">{m.icon}</span>
-              <span className="text-sm font-bold text-sand-900">{m.label}</span>
-              <span className="text-[11px] text-sand-500">{m.sub}</span>
-            </Link>
-          ))}
+        {/* Ringkasan informatif — navigasi pindah halaman HANYA lewat menu
+            bawah/atas agar tidak ada shortcut ganda yang membingungkan. */}
+        <div className="grid grid-cols-2 gap-3">
+          <div className="rounded-3xl border border-sand-200 bg-white p-4 shadow-card">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-sand-400">Jadwal akan datang</p>
+            <p className="mt-1 text-2xl font-black text-sand-900">{upcoming.length}</p>
+            <p className="text-[11px] text-sand-500">ujian terjadwal</p>
+          </div>
+          <div className="rounded-3xl border border-sand-200 bg-white p-4 shadow-card">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-sand-400">Riwayat</p>
+            <p className="mt-1 text-2xl font-black text-sand-900">{(login.history ?? []).length}</p>
+            <p className="text-[11px] text-sand-500">ujian selesai</p>
+          </div>
         </div>
       </div>
     </DashShell>

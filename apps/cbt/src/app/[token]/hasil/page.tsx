@@ -58,8 +58,12 @@ export default function CbtResultPage() {
               Nilai akan diumumkan guru melalui kanal resmi.
             </p>
           )}
-          <Link href="/" className="block text-sm font-semibold text-primary-700 hover:underline">
-            ← Selesai
+          {/* Kembali ke dashboard, BUKAN halaman login — sesi masih aktif dan
+              siswa biasanya lanjut ke ujian mapel berikutnya. Bila sesi memang
+              sudah hilang (browser ditutup), dash-shell sendiri yang mengalihkan
+              ke halaman login. */}
+          <Link href="/dashboard" className="block text-sm font-semibold text-primary-700 hover:underline">
+            ← Selesai — kembali ke beranda
           </Link>
         </div>
       )}

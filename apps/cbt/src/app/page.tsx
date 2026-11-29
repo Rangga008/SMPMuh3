@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button, Field, Input, PasswordInput } from '@smpmuh3/ui';
 import { ApiError } from '@/lib/api';
@@ -11,6 +11,20 @@ export default function CbtLoginPage() {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // Sesi masih hidup (mis. siswa tersesat ke sini sepulang ujian) — jangan
+  // tampilkan form login seolah mereka ter-logout; langsung ke dashboard.
+  // `checking` menahan render agar form tak sempat terlihat sedetik (flash).
+  const [checking, setChecking] = useState(true);
+  useEffect(() => {
+    try {
+      if (sessionStorage.getItem('cbt.login')) {
+        router.replace('/dashboard');
+        return; // checking tetap true — halaman kosong selama transisi
+      }
+    } catch { /* abaikan */ }
+    setChecking(false);
+  }, [router]);
 
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -29,6 +43,14 @@ export default function CbtLoginPage() {
     } finally {
       setBusy(false);
     }
+  }
+
+  if (checking) {
+    return (
+      <main className="grid min-h-dvh place-items-center bg-gradient-to-b from-primary-50 via-sand-50 to-sand-100 text-sm text-sand-500">
+        Memeriksa sesi…
+      </main>
+    );
   }
 
   return (

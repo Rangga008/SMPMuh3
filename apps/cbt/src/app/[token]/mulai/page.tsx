@@ -81,8 +81,12 @@ export default function CbtRunnerPage() {
   const [busyBlocked, setBusyBlocked] = useState(false);
   const [confirmForce, setConfirmForce] = useState(false);
   const [fsLost, setFsLost] = useState(false);
+  // Konten disamarkan saat jendela TIDAK fokus — menutup celah membaca soal
+  // sambil mengetik di jendela AI/chat mengambang.
+  const [obscured, setObscured] = useState(false);
   const armed = useRef({ hidden: true, blur: true, fs: false, mw: true });
   const blurTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const maskTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Throttle per-insiden lintas detektor — satu aksi keluar memicu BEBERAPA
   // detektor sekaligus (blur + hidden + fs-exit) dalam hitungan detik; tanpa
   // ini satu insiden tercatat 2-3 pelanggaran (bug yang sama seperti aplikasi).
@@ -313,9 +317,13 @@ export default function CbtRunnerPage() {
     const onBlur = () => {
       if (blurTimer.current) clearTimeout(blurTimer.current);
       blurTimer.current = setTimeout(() => report('blur', 'blur'), 1200);
+      if (maskTimer.current) clearTimeout(maskTimer.current);
+      maskTimer.current = setTimeout(() => setObscured(true), 350);
     };
     const onFocus = () => {
       if (blurTimer.current) { clearTimeout(blurTimer.current); blurTimer.current = null; }
+      if (maskTimer.current) { clearTimeout(maskTimer.current); maskTimer.current = null; }
+      setObscured(false);
       armed.current.blur = true;
     };
     // Split-screen mengecilkan viewport drastis — terdeteksi walau fokus tak
@@ -366,6 +374,7 @@ export default function CbtRunnerPage() {
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('resize', onResize);
       if (blurTimer.current) { clearTimeout(blurTimer.current); blurTimer.current = null; }
+      if (maskTimer.current) { clearTimeout(maskTimer.current); maskTimer.current = null; }
     };
   }, [paper, blocked, token, finish]);
 
@@ -770,6 +779,37 @@ export default function CbtRunnerPage() {
     return <main className="flex min-h-dvh items-center justify-center bg-sand-50 text-sm text-sand-500">Memuat soal…</main>;
   }
 
+  // GERBANG LAYAR PENUH — konten ujian TIDAK DIRENDER sama sekali (bukan
+  // sekadar tertutup overlay) sehingga tak bisa ditembus keyboard Tab+Enter.
+  if (fsLost && !submitted.current) {
+    return (
+      <main className="grid min-h-dvh place-items-center bg-sand-950 p-6">
+        <div className="w-full max-w-sm rounded-3xl bg-white p-6 text-center shadow-card">
+          <span className="mx-auto mb-3 grid size-14 place-items-center rounded-full bg-red-100 text-3xl">⛔</span>
+          <h1 className="text-lg font-black text-sand-900">Ujian Dijeda</h1>
+          <p className="mt-2 text-sm leading-relaxed text-sand-600">
+            Kamu keluar dari mode layar penuh — <b>pelanggaran sudah tercatat</b>.
+            Soal dikunci dan baru bisa dikerjakan lagi setelah layar penuh aktif kembali.
+          </p>
+          <Button
+            className="mt-5 w-full"
+            onClick={() => {
+              void requestFullscreen().then((ok) => {
+                if (ok) {
+                  setFsLost(false);
+                  armed.current.fs = true;
+                }
+              });
+            }}
+          >
+            ⛶ Kembali ke Layar Penuh &amp; Lanjutkan
+          </Button>
+          <p className="mt-3 text-[11px] text-sand-400">Waktu ujian tetap berjalan selama jeda ini.</p>
+        </div>
+      </main>
+    );
+  }
+
   return (
     <main className="flex min-h-dvh flex-col bg-sand-50">
       {/* ---------- Top bar ---------- */}
@@ -791,23 +831,6 @@ export default function CbtRunnerPage() {
         </div>
       </header>
 
-      {/* Banner layar penuh hilang — ketuk untuk kembali (gesture syarat API). */}
-      {fsLost ? (
-        <button
-          type="button"
-          onClick={() => {
-            void requestFullscreen().then((ok) => {
-              if (ok) {
-                setFsLost(false);
-                armed.current.fs = true;
-              }
-            });
-          }}
-          className="sticky top-[57px] z-10 w-full bg-amber-100 px-4 py-2 text-center text-xs font-bold text-amber-800 transition hover:bg-amber-200"
-        >
-          ⚠ Layar penuh keluar — ketuk di sini untuk kembali (pelanggaran tercatat)
-        </button>
-      ) : null}
 
       <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 p-4 pb-24 lg:flex-row">
         {/* ---------- Soal ---------- */}
@@ -866,6 +889,18 @@ export default function CbtRunnerPage() {
           </div>
         </aside>
       </div>
+
+      {/* ---------- SAMARKAN KONTEN saat jendela blur — soal tak terbaca
+          saat siswa berinteraksi dengan jendela lain. ---------- */}
+      {obscured ? (
+        <div className="fixed inset-0 z-30 grid place-items-center bg-white p-6">
+          <div className="text-center">
+            <span className="mx-auto mb-3 grid size-14 place-items-center rounded-full bg-sand-100 text-2xl">🛡</span>
+            <p className="text-sm font-bold text-sand-700">Konten ujian disamarkan</p>
+            <p className="mt-1 text-xs text-sand-400">Jendela ujian sedang tidak fokus — kembali ke jendela ini untuk melanjutkan.</p>
+          </div>
+        </div>
+      ) : null}
 
       {/* ---------- Bar navigasi bawah — pola aplikasi HP: kiri/kanan +
           penghitung navigasi di tengah; Kumpulkan tetap di atas kanan,

@@ -78,13 +78,6 @@ export function DashShell({ title, children }: { title: string; children: ReactN
                 {n.label}
               </Link>
             ))}
-            <button
-              type="button"
-              onClick={() => cbtLogout(router)}
-              className="rounded-xl px-3 py-1.5 text-xs font-semibold text-red-600 transition-colors hover:bg-red-50"
-            >
-              Keluar
-            </button>
           </nav>
         </div>
       </header>
@@ -105,15 +98,6 @@ export function DashShell({ title, children }: { title: string; children: ReactN
             <span className={`h-0.5 w-5 rounded-full ${pathname === n.href ? 'bg-primary-600' : 'bg-transparent'}`} />
           </Link>
         ))}
-        <button
-          type="button"
-          onClick={() => cbtLogout(router)}
-          className="flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 py-2 text-[10px] font-semibold text-red-500"
-        >
-          <span aria-hidden="true" className="text-lg leading-none">⎋</span>
-          Keluar
-          <span className="h-0.5 w-5 rounded-full bg-transparent" />
-        </button>
       </nav>
     </main>
   );
