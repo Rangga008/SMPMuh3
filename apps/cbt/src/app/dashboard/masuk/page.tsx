@@ -32,22 +32,36 @@ export default function MasukUjianPage() {
   }
 
   if (!login) return null;
-  const done = login.exams.length === 1 && login.exams[0]?.attemptStatus === 'SUBMITTED';
+  // Form hanya ditutup bila SEMUA ujian yang terbuka sudah selesai — selama
+  // masih ada yang bisa diikuti, siswa harus bisa memasukkan kode berikutnya.
+  const done = login.exams.length > 0 && login.exams.every((ex) => ex.attemptStatus === 'SUBMITTED');
 
   return (
     <DashShell title="Masuk Ujian">
       <div className="space-y-4">
         {login.exams.length ? (
-          login.exams.map((ex, i) => (
-            <div key={i} className="rounded-2xl border border-primary-100 bg-primary-50 px-4 py-3">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-primary-700">Ujian kamu</p>
-              <p className="mt-0.5 font-extrabold text-sand-900">{ex.title}</p>
-              <p className="text-sm text-sand-600">
-                {ex.subject}
-                {ex.attemptStatus === 'SUBMITTED' ? ' · sudah selesai' : ''}
-              </p>
-            </div>
-          ))
+          login.exams.map((ex, i) => {
+            const fmtHm = (d: string) => new Date(d).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' });
+            const done = ex.attemptStatus === 'SUBMITTED';
+            const ongoing = ex.attemptStatus === 'STARTED' || ex.attemptStatus === 'BLOCKED';
+            return (
+              <div key={i} className={`rounded-2xl border px-4 py-3 ${done ? 'border-sand-200 bg-sand-50 opacity-75' : 'border-primary-100 bg-primary-50'}`}>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-primary-700">Ujian kamu</p>
+                  {done ? (
+                    <span className="rounded-lg bg-emerald-100 px-2 py-0.5 text-[10px] font-black text-emerald-700">✓ SELESAI</span>
+                  ) : ongoing ? (
+                    <span className="rounded-lg bg-amber-100 px-2 py-0.5 text-[10px] font-black text-amber-700">▶ SEDANG BERJALAN</span>
+                  ) : (
+                    <span className="rounded-lg bg-primary-100 px-2 py-0.5 text-[10px] font-black text-primary-700">● TERBUKA</span>
+                  )}
+                </div>
+                <p className="mt-0.5 font-extrabold text-sand-900">{ex.title}</p>
+                <p className="text-sm text-sand-600">{ex.subject}</p>
+                <p className="mt-0.5 text-[11px] text-sand-500">{fmtHm(ex.startAt)} — {fmtHm(ex.endAt)}</p>
+              </div>
+            );
+          })
         ) : (
           <div className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
             Belum ada ujian aktif untukmu — tunggu pengawas membuka ujian.

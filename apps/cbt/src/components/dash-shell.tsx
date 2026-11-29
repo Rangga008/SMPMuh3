@@ -5,6 +5,8 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 import { SchoolMark } from './school-mark';
 import type { CbtLogin } from '@/lib/cbt';
+import { loginCbt } from '@/lib/cbt';
+import { ApiError } from '@/lib/api';
 
 export const KEY = 'cbt.login';
 export interface LoginState extends CbtLogin {
@@ -29,12 +31,38 @@ export function useCbtLogin() {
       router.replace('/');
       return;
     }
+    let parsed: LoginState;
     try {
-      setLogin(JSON.parse(raw) as LoginState);
+      parsed = JSON.parse(raw) as LoginState;
     } catch {
       sessionStorage.removeItem(KEY);
       router.replace('/');
+      return;
     }
+    setLogin(parsed);
+    // SEGARKAN dari server — data sessionStorage basi dalam hitungan menit:
+    // ujian dibuka/ditutup pengawas setelah siswa login tak pernah terlihat
+    // bila hanya mengandalkan salinan lokal. Login ulang senyap memakai
+    // kredensial tersimpan (itulah alasan password disimpan). Gagal server/
+    // jaringan → pakai data lokal apa adanya; kredensial ditolak → keluar.
+    let dead = false;
+    loginCbt(parsed.nis, parsed.password)
+      .then((fresh) => {
+        if (dead) return;
+        const merged = { nis: parsed.nis, password: parsed.password, ...fresh } as LoginState;
+        try { sessionStorage.setItem(KEY, JSON.stringify(merged)); } catch { /* abaikan */ }
+        setLogin(merged);
+      })
+      .catch((e) => {
+        if (dead) return;
+        if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+          // Password diganti/akun nonaktif — sesi tak valid lagi, keluar paksa.
+          sessionStorage.removeItem(KEY);
+          sessionStorage.removeItem('cbt.token');
+          router.replace('/');
+        }
+      });
+    return () => { dead = true; };
   }, [router]);
   return login;
 }

@@ -592,8 +592,11 @@ export class CbtService {
       },
       orderBy: { startAt: 'asc' },
     });
+    const nowMs = Date.now();
     const exams = open
       .filter((e) => (e.classIds as string[]).some((cid) => classIds.includes(cid)))
+      // Jendela sudah lewat — masuk pun langsung auto-submit, jangan ditawarkan.
+      .filter((e) => new Date(e.endAt).getTime() > nowMs)
       .map((e) => ({
         title: e.title,
         subject: this.subjectOf(e)?.name ?? '—',
