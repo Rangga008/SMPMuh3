@@ -1453,6 +1453,7 @@ export class PayrollService {
         nip: it.employee.nip ?? '-',
         name: it.employee.name,
         duty: it.employee.additionalDuty ?? it.employee.staffKind ?? it.employee.type ?? '-',
+        empType: String(it.employee.type),
         base: sum('BASE'),
         transport: sum('TRANSPORT'),
         bos: sum('BOS_HONOR'),
@@ -1491,166 +1492,168 @@ export class PayrollService {
     return { run, rows, honorCols, dedCols, totals };
   }
 
-  /** Ekspor rekap payroll sebagai Excel (.xlsx). */
-  async exportRunXlsx(runId: string): Promise<{ filename: string; buffer: Buffer }> {
-    const { run, rows, honorCols, dedCols, totals } = await this.buildRecap(runId);
-    const head = [
-      'No', 'NIP', 'Nama', 'Kedudukan',
-      'Gaji Pokok', 'Transport',
-      ...honorCols.map((h) => `Honor: ${h}`),
-      ...(honorCols.length ? ['Total Honor'] : []),
-      'Honor BOS',
-      ...dedCols.map((d) => `Potongan: ${d}`),
-      ...(dedCols.length ? ['Total Potongan'] : []),
-      'Cicilan Pinjaman', 'Dana Pensiun',
-      'Total Kotor', 'Total Terima',
-    ];
-    const body = rows.map((r, i) => [
-      i + 1, r.nip, r.name, r.duty,
-      r.base, r.transport,
-      ...honorCols.map((h) => r.honors[h] ?? 0),
-      ...(honorCols.length ? [r.totalHonor] : []),
-      r.bos,
-      ...dedCols.map((d) => r.deductions[d] ?? 0),
-      ...(dedCols.length ? [r.totalDeduction] : []),
-      r.loan, r.pension,
-      r.gross, r.net,
-    ]);
-    const totalRow = [
-      '', '', 'TOTAL', '',
-      totals.base, totals.transport,
-      ...honorCols.map((h) => totals.honors[h] ?? 0),
-      ...(honorCols.length ? [totals.totalHonor] : []),
-      totals.bos,
-      ...dedCols.map((d) => totals.deductions[d] ?? 0),
-      ...(dedCols.length ? [totals.totalDeduction] : []),
-      totals.loan, totals.pension,
-      totals.gross, totals.net,
-    ];
-    const ws = XLSX.utils.aoa_to_sheet([
-      [`REKAP PAYROLL — Bulan ${run.month}`],
-      [`Periode: ${run.month} · Status: ${run.status}${run.academicYear?.name ? ` · TA ${run.academicYear.name}` : ''}`],
-      [],
-      head,
-      ...body,
-      totalRow,
-    ]);
-    ws['!cols'] = head.map((h, i) => ({ wch: i === 2 ? 28 : i === 1 ? 14 : i === 3 ? 16 : h.length + 4 }));
-    const fmt = '#,##0';
-    for (let r = 4; r < 4 + body.length + 1; r++) {
-      for (let c = 4; c < head.length; c++) {
-        const cell = ws[XLSX.utils.encode_cell({ r, c })];
-        if (cell && typeof cell.v === 'number') cell.z = fmt;
-      }
+  /** Rekap ringkas gaya bendahara — total per uraian, bukan per pegawai. */
+  private summaryLines(recap: Awaited<ReturnType<PayrollService['buildRecap']>>) {
+    const { rows, honorCols, dedCols, totals } = recap;
+    // Gaji pokok + transport dipecah per tipe pegawai (HONOR GURU / TATA USAHA / dst).
+    const typeSet = new Map<string, { base: number; transport: number }>();
+    for (const r of rows) {
+      const cur = typeSet.get(r.empType) ?? { base: 0, transport: 0 };
+      cur.base += r.base;
+      cur.transport += r.transport;
+      typeSet.set(r.empType, cur);
     }
+    const income: { label: string; amount: number; indent?: boolean }[] = [];
+    for (const [tipe, v] of [...typeSet.entries()].sort()) {
+      const label = tipe === 'GURU' ? 'HONOR GURU' : tipe === 'TU' || tipe === 'STAFF' ? 'HONOR TATA USAHA' : `HONOR ${tipe}`;
+      income.push({ label, amount: v.base + v.transport });
+    }
+    for (const h of honorCols) income.push({ label: h.toUpperCase(), amount: totals.honors[h] ?? 0 });
+    if (totals.bos) income.push({ label: 'HONOR BOS', amount: totals.bos });
+    const expense: { label: string; amount: number }[] = dedCols.map((d) => ({ label: d.toUpperCase(), amount: totals.deductions[d] ?? 0 }));
+    if (totals.loan) expense.push({ label: 'KASBON / PINJAMAN', amount: totals.loan });
+    if (totals.pension) expense.push({ label: 'SIMPANAN DANA PENSIUN', amount: totals.pension });
+    return { income, expense, totalIn: totals.gross, totalOut: totals.totalDeduction, net: totals.net };
+  }
+
+  /** Ekspor rekap payroll sebagai Excel multi-sheet: rekap total, gaji pokok, honor, potongan, rekap akhir. */
+  async exportRunXlsx(runId: string): Promise<{ filename: string; buffer: Buffer }> {
+    const recap = await this.buildRecap(runId);
+    const { run, rows, honorCols, dedCols, totals } = recap;
+    const { income, expense, totalIn, totalOut, net } = this.summaryLines(recap);
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Rekap Payroll');
+    const fmt = '#,##0';
+    const finish = (ws: XLSX.WorkSheet, numStartCol: number, firstRow: number, lastRow: number, cols?: number[]) => {
+      for (let r = firstRow; r <= lastRow; r++) {
+        for (let c = numStartCol; c < numStartCol + 20; c++) {
+          const cell = ws[XLSX.utils.encode_cell({ r, c })];
+          if (cell && typeof cell.v === 'number') cell.z = fmt;
+        }
+      }
+      if (cols) ws['!cols'] = cols.map((w) => ({ wch: w }));
+    };
+
+    // ── Sheet 1: Rekap Total (gaya bendahara) ──
+    const aoa: (string | number)[][] = [
+      [`REKAP PAYROLL — ${run.month}`],
+      [`Status: ${run.status}${run.academicYear?.name ? ` · TA ${run.academicYear.name}` : ''}`],
+      [],
+      ['NO', 'URAIAN', 'JUMLAH (Rp)'],
+    ];
+    income.forEach((l, i) => aoa.push([i + 1, l.label, l.amount]));
+    aoa.push(['', 'JUMLAH PENERIMAAN', totalIn], []);
+    expense.forEach((l, i) => aoa.push([i + 1, l.label, l.amount]));
+    aoa.push(['', 'JUMLAH POTONGAN', totalOut], [], ['', 'HONOR YANG DIBAYARKAN', net]);
+    const ws1 = XLSX.utils.aoa_to_sheet(aoa);
+    finish(ws1, 2, 3, aoa.length - 1, [6, 36, 18]);
+    XLSX.utils.book_append_sheet(wb, ws1, 'Rekap Total');
+
+    // ── Sheet 2: Gaji Pokok per pegawai ──
+    const gpHead = ['No', 'NIP', 'Nama', 'Kedudukan', 'Gaji Pokok', 'Transport', 'Jumlah'];
+    const gpBody = rows.map((r, i) => [i + 1, r.nip, r.name, r.duty, r.base, r.transport, r.base + r.transport]);
+    gpBody.push(['', '', 'TOTAL', '', totals.base, totals.transport, totals.base + totals.transport]);
+    const ws2 = XLSX.utils.aoa_to_sheet([gpHead, ...gpBody]);
+    finish(ws2, 4, 1, gpBody.length, [5, 14, 28, 18, 14, 12, 14]);
+    XLSX.utils.book_append_sheet(wb, ws2, 'Gaji Pokok');
+
+    // ── Sheet 3: Honor & Tunjangan per pegawai per tipe ──
+    const hHead = ['No', 'Nama', ...honorCols, ...(totals.bos ? ['Honor BOS'] : []), 'Total Honor'];
+    const hBody = rows.map((r, i) => [i + 1, r.name, ...honorCols.map((h) => r.honors[h] ?? 0), ...(totals.bos ? [r.bos] : []), r.totalHonor]);
+    hBody.push(['', 'TOTAL', ...honorCols.map((h) => totals.honors[h] ?? 0), ...(totals.bos ? [totals.bos] : []), totals.totalHonor]);
+    const ws3 = XLSX.utils.aoa_to_sheet([hHead, ...hBody]);
+    finish(ws3, 2, 1, hBody.length, [5, 28, ...hHead.slice(2).map((h) => Math.max(12, h.length + 2))]);
+    XLSX.utils.book_append_sheet(wb, ws3, 'Honor & Tunjangan');
+
+    // ── Sheet 4: Potongan per pegawai per tipe ──
+    const dHead = ['No', 'Nama', ...dedCols, 'Pinjaman', 'Pensiun', 'Total Potongan'];
+    const dBody = rows.map((r, i) => [i + 1, r.name, ...dedCols.map((d) => r.deductions[d] ?? 0), r.loan, r.pension, r.totalDeduction]);
+    dBody.push(['', 'TOTAL', ...dedCols.map((d) => totals.deductions[d] ?? 0), totals.loan, totals.pension, totals.totalDeduction]);
+    const ws4 = XLSX.utils.aoa_to_sheet([dHead, ...dBody]);
+    finish(ws4, 2, 1, dBody.length, [5, 28, ...dHead.slice(2).map((h) => Math.max(12, h.length + 2))]);
+    XLSX.utils.book_append_sheet(wb, ws4, 'Potongan');
+
+    // ── Sheet 5: Rekap Akhir per pegawai ──
+    const tHead = ['No', 'NIP', 'Nama', 'Total Kotor', 'Total Potongan', 'Total Terima'];
+    const tBody = rows.map((r, i) => [i + 1, r.nip, r.name, r.gross, r.totalDeduction, r.net]);
+    tBody.push(['', '', 'TOTAL', totals.gross, totals.totalDeduction, totals.net]);
+    const ws5 = XLSX.utils.aoa_to_sheet([tHead, ...tBody]);
+    finish(ws5, 3, 1, tBody.length, [5, 14, 28, 15, 15, 15]);
+    XLSX.utils.book_append_sheet(wb, ws5, 'Rekap Akhir');
+
     const buffer = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
     return { filename: `rekap-payroll-${run.month}.xlsx`, buffer };
   }
 
-  /** Ekspor rekap payroll sebagai PDF landscape — honor & potongan di blok terpisah. */
+  /** Ekspor PDF gaya rekap bendahara — total per uraian seperti contoh sekolah. */
   async exportRunPdf(runId: string): Promise<{ filename: string; buffer: Buffer }> {
-    const { run, rows, honorCols, dedCols, totals } = await this.buildRecap(runId);
-    const money = (v: number) => (v === 0 ? '-' : new Intl.NumberFormat('id-ID').format(Math.round(v)));
+    const recap = await this.buildRecap(runId);
+    const { run, rows } = recap;
+    const { income, expense, totalIn, totalOut, net } = this.summaryLines(recap);
+    const monthNames = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+    const [yy, mm] = run.month.split('-').map(Number);
+    const monthLabel = `${monthNames[(mm ?? 1) - 1] ?? run.month} ${yy ?? ''}`.toUpperCase();
+    const rp = (v: number) => (v === 0 ? '-' : new Intl.NumberFormat('id-ID').format(Math.round(v)));
 
-    const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 30 });
+    const doc = new PDFDocument({ size: 'A4', margin: 50 });
     const chunks: Buffer[] = [];
     doc.on('data', (c: Buffer) => chunks.push(c));
     const done = new Promise<Buffer>((resolve) => doc.on('end', () => resolve(Buffer.concat(chunks))));
 
-    doc.fontSize(14).font('Helvetica-Bold').text(`REKAP PAYROLL — Bulan ${run.month}`, { align: 'center' });
-    doc.fontSize(9).font('Helvetica')
-      .text(`Periode: ${run.month} · Status: ${run.status}${run.academicYear?.name ? ` · TA ${run.academicYear.name}` : ''}`, { align: 'center' })
-      .moveDown(0.8);
+    // Kepala sekolah
+    doc.fontSize(13).font('Helvetica-Bold').text('REKAPITULASI HONORARIUM', { align: 'center' });
+    doc.fontSize(12).text(`BULAN ${monthLabel}`, { align: 'center' });
+    if (run.academicYear?.name) doc.fontSize(10).font('Helvetica').text(`Tahun Ajaran ${run.academicYear.name}`, { align: 'center' });
+    doc.moveDown(1);
 
-    const colW = { no: 22, name: 118 };
-    const x0 = 30;
-    const rowH = 14;
-    let y = doc.y;
+    const x0 = 50;
+    const pageW = 495;
+    const colNo = 30;
+    const colAmt = 120;
+    const colLabel = pageW - colNo - colAmt;
 
-    const drawRow = (cells: { t: string; w: number; align?: 'left' | 'right' }[], bold = false, fill?: string) => {
-      let x = x0;
-      const yy = y;
-      if (fill) {
-        const totalW = cells.reduce((acc, c) => acc + c.w, 0);
-        doc.rect(x0, yy, totalW, rowH).fill(fill);
-        doc.fillColor('#000');
-      }
+    const line = (no: string, label: string, amount: string, bold = false, indent = 0) => {
+      const y = doc.y;
+      if (y > 740) doc.addPage();
+      const yy = doc.y;
       if (bold) doc.font('Helvetica-Bold'); else doc.font('Helvetica');
-      doc.fontSize(7);
-      for (const c of cells) {
-        doc.text(c.t, x + 2, yy + 3, { width: c.w - 4, align: c.align ?? 'right', lineBreak: false, ellipsis: true });
-        x += c.w;
-      }
-      doc.strokeColor('#999').lineWidth(0.4);
-      let xl = x0;
-      for (const c of cells) {
-        doc.rect(xl, yy, c.w, rowH).stroke();
-        xl += c.w;
-      }
-      y += rowH;
+      doc.fontSize(10);
+      if (no) doc.text(no, x0, yy, { width: colNo, lineBreak: false });
+      doc.text(label, x0 + colNo + indent, yy, { width: colLabel - indent, lineBreak: false, ellipsis: true });
+      if (amount !== '') doc.text(amount ? `Rp ${amount}` : '', x0 + colNo + colLabel, yy, { width: colAmt, align: 'right', lineBreak: false });
+      doc.moveDown(0.35);
+    };
+    const rule = () => {
+      const y = doc.y + 2;
+      doc.moveTo(x0 + colNo + colLabel - 20, y).lineTo(x0 + pageW, y).lineWidth(0.8).strokeColor('#000').stroke();
+      doc.moveDown(0.4);
     };
 
-    const blocks: { title: string; headers: string[]; rowCells: (r: (typeof rows)[number]) => string[]; totalCells: string[] }[] = [
-      {
-        title: 'A. Identitas & Pendapatan Tetap',
-        headers: ['No', 'Nama / Kedudukan', 'Gaji Pokok', 'Transport'],
-        rowCells: (r) => ['', `${r.name} — ${r.duty}`, money(r.base), money(r.transport)],
-        totalCells: ['', 'TOTAL', money(totals.base), money(totals.transport)],
-      },
-      {
-        title: 'B. Rincian Honor per Tipe',
-        headers: ['No', 'Nama', ...honorCols, 'Total Honor', 'Honor BOS'],
-        rowCells: (r) => ['', r.name, ...honorCols.map((h) => money(r.honors[h] ?? 0)), money(r.totalHonor - r.bos), money(r.bos)],
-        totalCells: ['', 'TOTAL', ...honorCols.map((h) => money(totals.honors[h] ?? 0)), money(totals.totalHonor - totals.bos), money(totals.bos)],
-      },
-      {
-        title: 'C. Rincian Potongan per Tipe',
-        headers: ['No', 'Nama', ...dedCols, 'Pinjaman', 'Pensiun', 'Total Potongan'],
-        rowCells: (r) => ['', r.name, ...dedCols.map((d) => money(r.deductions[d] ?? 0)), money(r.loan), money(r.pension), money(r.totalDeduction)],
-        totalCells: ['', 'TOTAL', ...dedCols.map((d) => money(totals.deductions[d] ?? 0)), money(totals.loan), money(totals.pension), money(totals.totalDeduction)],
-      },
-      {
-        title: 'D. Rekapitulasi Akhir',
-        headers: ['No', 'Nama', 'Total Kotor', 'Total Potongan', 'Total Terima'],
-        rowCells: (r) => ['', r.name, money(r.gross), money(r.totalDeduction), money(r.net)],
-        totalCells: ['', 'TOTAL', money(totals.gross), money(totals.totalDeduction), money(totals.net)],
-      },
-    ];
+    // ── Bagian penerimaan ──
+    doc.font('Helvetica-Bold').fontSize(11).text('I. PENERIMAAN', x0);
+    doc.moveDown(0.4);
+    income.forEach((l, i) => line(String(i + 1), l.label, rp(l.amount)));
+    rule();
+    line('', 'JUMLAH', rp(totalIn), true);
+    doc.moveDown(0.8);
 
-    for (const [bi, blk] of blocks.entries()) {
-      if (bi > 0) doc.addPage();
-      y = 60;
-      doc.fontSize(11).font('Helvetica-Bold').text(blk.title, x0, y);
-      y += 18;
-      const nVar = Math.max(1, blk.headers.length - 2);
-      const availW = 812 - colW.no - colW.name;
-      const varW = Math.max(46, Math.floor(availW / nVar));
-      const widths = blk.headers.map((_, i) => (i === 0 ? colW.no : i === 1 ? colW.name : varW));
-      const headCells = blk.headers.map((h, i) => ({ t: h, w: widths[i]!, align: i < 2 ? ('left' as const) : ('right' as const) }));
-      drawRow(headCells, true, '#e8e4dc');
-      rows.forEach((r, i) => {
-        if (y + rowH > 560) {
-          doc.addPage();
-          y = 60;
-          drawRow(headCells, true, '#e8e4dc');
-        }
-        const cells = blk.rowCells(r).map((t, ci) => ({
-          t: ci === 0 ? String(i + 1) : t,
-          w: widths[ci]!,
-          align: (ci === 1 || ci === 0 ? 'left' : 'right') as 'left' | 'right',
-        }));
-        drawRow(cells);
-      });
-      const tcells = blk.totalCells.map((t, ci) => ({
-        t, w: widths[ci]!, align: (ci < 2 ? 'left' : 'right') as 'left' | 'right',
-      }));
-      drawRow(tcells, true, '#f3efe6');
-    }
+    // ── Bagian potongan ──
+    doc.font('Helvetica-Bold').fontSize(11).text('II. POTONGAN', x0);
+    doc.moveDown(0.4);
+    expense.forEach((l, i) => line(String(i + 1), l.label, rp(l.amount)));
+    rule();
+    line('', 'JUMLAH', rp(totalOut), true);
+    doc.moveDown(1);
 
-    doc.fontSize(7).fillColor('#666')
-      .text(`Diekspor ${new Date().toLocaleString('id-ID')} — angka dalam Rupiah, "-" berarti nol.`, x0, 570, { width: 780 });
+    // ── Total dibayarkan — kotak tegas seperti contoh ──
+    const yBox = doc.y;
+    doc.rect(x0, yBox, pageW, 24).fillAndStroke('#e8e8e8', '#000');
+    doc.fillColor('#000').font('Helvetica-Bold').fontSize(11);
+    doc.text('HONOR YANG DIBAYARKAN', x0 + 8, yBox + 6, { width: colNo + colLabel, lineBreak: false });
+    doc.text(`Rp ${rp(net) === '-' ? '0' : rp(net)}`, x0 + colNo + colLabel, yBox + 6, { width: colAmt - 8, align: 'right', lineBreak: false });
+    doc.moveDown(2);
+
+    doc.font('Helvetica').fontSize(8).fillColor('#666')
+      .text(`${rows.length} pegawai · status ${run.status} · diekspor ${new Date().toLocaleString('id-ID')}`, x0, 780, { width: pageW, align: 'center' });
     doc.end();
     const buffer = await done;
     return { filename: `rekap-payroll-${run.month}.pdf`, buffer };

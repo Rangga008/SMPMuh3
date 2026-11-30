@@ -135,10 +135,17 @@ export default function AsesmenPage() {
       (a) =>
         (!q || a.name.toLowerCase().includes(q) || (a.subject?.name ?? '').toLowerCase().includes(q)) &&
         (!fSubject || a.subject?.name === fSubject) &&
-        (!fJenjang || String(a.exams?.[0]?.gradeLevel ?? a.class?.gradeLevel ?? '') === fJenjang) &&
+        (!fJenjang || fJenjang === 'all' || String(a.exams?.[0]?.gradeLevel ?? a.class?.gradeLevel ?? '') === fJenjang) &&
         (!fTypeFilter || a.type === fTypeFilter),
     );
   }, [items, search, fSubject, fJenjang, fTypeFilter]);
+
+  // Alur bertingkat: pilih tipe → pilih jenjang → baru daftar asesmen.
+  // Filter mapel/cari berlaku sebagai pintas — mengisi keduanya menampilkan daftar langsung.
+  const stepType = !fTypeFilter && !search && !fSubject;
+  const stepGrade = !!fTypeFilter && !fJenjang && !search && !fSubject;
+  const countOf = (pred: (a: AssessmentView) => boolean) => items.filter(pred).length;
+  const gradeOf = (a: AssessmentView) => String(a.exams?.[0]?.gradeLevel ?? a.class?.gradeLevel ?? '');
   const subjectNames = useMemo(() => [...new Set(items.map((a) => a.subject?.name).filter((s): s is string => !!s))].sort(), [items]);
 
   async function onSubmitForm(e: React.FormEvent<HTMLFormElement>, target: AssessmentView | null) {
@@ -315,22 +322,10 @@ export default function AsesmenPage() {
             ))}
           </Select>
         </Field>
-        <Field label="Tipe" className="w-40">
-          <Select value={fTypeFilter} onChange={(e) => setFTypeFilter(e.target.value)}>
-            <option value="">Semua</option>
-            {examTypes.map((t) => <option key={t.code} value={t.code}>{t.code}</option>)}
-          </Select>
-        </Field>
         <Field label="Mapel" className="w-44">
           <Select value={fSubject} onChange={(e) => setFSubject(e.target.value)} searchable>
             <option value="">Semua</option>
             {subjectNames.map((s) => <option key={s} value={s}>{s}</option>)}
-          </Select>
-        </Field>
-        <Field label="Jenjang" className="w-32">
-          <Select value={fJenjang} onChange={(e) => setFJenjang(e.target.value)} searchable>
-            <option value="">Semua</option>
-            {jenjangs.map((g) => <option key={g} value={g}>Kelas {g}</option>)}
           </Select>
         </Field>
         <Field label="Cari" className="w-48">
@@ -338,6 +333,70 @@ export default function AsesmenPage() {
         </Field>
       </div>
 
+      {(fTypeFilter || fJenjang) ? (
+        <div className="mb-3 flex flex-wrap items-center gap-2 text-xs font-bold">
+          {fTypeFilter ? (
+            <button type="button" onClick={() => { setFTypeFilter(''); setFJenjang(''); }}
+              className="flex items-center gap-1.5 rounded-full bg-primary-100 px-3 py-1.5 text-primary-800 hover:bg-primary-200"
+              title="Klik untuk ganti tipe">
+              Tipe: {fTypeFilter} <span className="text-primary-400">✕</span>
+            </button>
+          ) : null}
+          {fJenjang ? (
+            <button type="button" onClick={() => setFJenjang('')}
+              className="flex items-center gap-1.5 rounded-full bg-primary-100 px-3 py-1.5 text-primary-800 hover:bg-primary-200"
+              title="Klik untuk ganti jenjang">
+              {fJenjang === 'all' ? 'Semua jenjang' : `Kelas ${fJenjang}`} <span className="text-primary-400">✕</span>
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {stepType ? (
+        <Widget title="Pilih Tipe Ujian" subtitle="Tipe menentukan pengelompokan asesmen — mis. PAS untuk akhir semester, TO untuk try out.">
+          {examTypes.filter((t) => t.isActive).length === 0 ? (
+            <p className="py-8 text-center text-sm text-sand-500">Belum ada tipe — tambahkan lewat tombol <b>Tipe Ujian</b> di atas.</p>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {examTypes.filter((t) => t.isActive).map((t) => {
+                const n = countOf((a) => a.type === t.code);
+                return (
+                  <button key={t.code} type="button" onClick={() => setFTypeFilter(t.code)}
+                    className="group rounded-2xl border border-sand-200 bg-white p-4 text-left shadow-card transition hover:border-primary-400 hover:shadow-lg">
+                    <p className="flex items-center justify-between">
+                      <span className="text-lg font-black text-primary-800">{t.code}</span>
+                      <span className="rounded-full bg-sand-100 px-2 py-0.5 text-[11px] font-bold text-sand-600 group-hover:bg-primary-100 group-hover:text-primary-700">{n} asesmen</span>
+                    </p>
+                    <p className="mt-1 text-sm text-sand-600">{t.label}</p>
+                    <p className="mt-2 text-xs font-bold text-primary-600 opacity-0 transition group-hover:opacity-100">Pilih →</p>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </Widget>
+      ) : stepGrade ? (
+        <Widget title={`Pilih Jenjang — ${fTypeFilter}`} subtitle="Jenjang kelas berapa yang dikelola?">
+          <div className="grid gap-3 sm:grid-cols-3">
+            {jenjangs.map((g) => {
+              const n = countOf((a) => a.type === fTypeFilter && gradeOf(a) === String(g));
+              return (
+                <button key={g} type="button" onClick={() => setFJenjang(String(g))}
+                  className="group rounded-2xl border border-sand-200 bg-white p-5 text-center shadow-card transition hover:border-primary-400 hover:shadow-lg">
+                  <p className="text-2xl font-black text-primary-800">Kelas {g}</p>
+                  <p className="mt-1 text-xs font-bold text-sand-500">{n} asesmen {fTypeFilter}</p>
+                  <p className="mt-2 text-xs font-bold text-primary-600 opacity-0 transition group-hover:opacity-100">Pilih →</p>
+                </button>
+              );
+            })}
+            <button type="button" onClick={() => setFJenjang('all')}
+              className="rounded-2xl border border-dashed border-sand-300 bg-sand-50 p-5 text-center transition hover:border-primary-400">
+              <p className="text-lg font-black text-sand-600">Semua Jenjang</p>
+              <p className="mt-1 text-xs text-sand-500">{countOf((a) => a.type === fTypeFilter)} asesmen</p>
+            </button>
+          </div>
+        </Widget>
+      ) : (
       <Widget title={`Asesmen (${filtered.length})`}>
         {filtered.length === 0 ? (
           <p className="py-8 text-center text-sm text-sand-500">
@@ -395,6 +454,7 @@ export default function AsesmenPage() {
           </ul>
         )}
       </Widget>
+      )}
 
       {formModal(null)}
       {editing ? formModal(editing) : null}
