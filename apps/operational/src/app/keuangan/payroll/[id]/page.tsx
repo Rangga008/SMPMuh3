@@ -24,7 +24,7 @@ import {
   type CashAccountView,
   type PayrollRunView,
   type School,
-} from '@/lib/api';
+  downloadFile,} from '@/lib/api';
 import { jp, monthLabel, periodLabel, printEl, RUN_LABEL, RUN_TONE, rupiah, SlipView } from '@/components/payroll-slip';
 
 import { RowBtn } from '@/components/row-btn';
@@ -100,12 +100,24 @@ export default function PayrollRunPage() {
         title={run ? `Payroll ${monthLabel(run.month)}` : 'Detail Run'}
         subtitle={run ? `${run.items?.length ?? 0} pegawai · ${run.weeks} minggu aktif · absen ${periodLabel(run)}` : 'Memuat…'}
         actions={
-          <Link
-            href="/keuangan/payroll"
-            className="rounded-xl border border-sand-200 bg-white px-3 py-2 text-sm font-semibold text-primary-700 shadow-sm hover:bg-sand-50"
->
-            ← Daftar Run
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            {run ? (
+              <>
+                <Button size="sm" variant="outline" onClick={() => void downloadFile(`/admin/payroll/runs/${run.id}/export?format=xlsx`, 'rekap-payroll.xlsx').catch(() => setError('Gagal mengunduh Excel.'))}>
+                  ⬇ Excel
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => void downloadFile(`/admin/payroll/runs/${run.id}/export?format=pdf`, 'rekap-payroll.pdf').catch(() => setError('Gagal mengunduh PDF.'))}>
+                  ⬇ PDF
+                </Button>
+              </>
+            ) : null}
+            <Link
+              href="/keuangan/payroll"
+              className="rounded-xl border border-sand-200 bg-white px-3 py-2 text-sm font-semibold text-primary-700 shadow-sm hover:bg-sand-50"
+            >
+              ← Daftar Run
+            </Link>
+          </div>
         }
       />
       {error ? <p role="alert" className="mb-4 rounded-xl bg-red-50 px-4 py-3 text-sm font-medium text-red-700">{error}</p> : null}

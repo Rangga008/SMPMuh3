@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Badge, Button, Field, Input, Modal, Select } from '@smpmuh3/ui';
 import { Shell } from '@/components/shell';
+import { useConfirm } from '@/components/confirm-dialog';
 import { PageTitle, Widget } from '@/components/widgets';
 import {
   createAssessment,
@@ -13,18 +14,16 @@ import {
   listClasses,
   listSubjects,
   updateAssessment,
+  listExamTypes,
+  createExamType,
+  updateExamType,
+  deleteExamType,
+  type ExamTypeView,
   type AcademicYear,
   type AssessmentView,
   type ClassView,
   type SubjectView,
 } from '@/lib/api';
-
-const TYPES = [
-  { key: 'SUMATIF', label: 'Sumatif' },
-  { key: 'PTS', label: 'PTS' },
-  { key: 'PAS', label: 'PAS' },
-  { key: 'FORMATIF', label: 'Formatif' },
-] as const;
 
 const TYPE_TONE: Record<string, 'primary' | 'accent' | 'neutral'> = {
   FORMATIF: 'accent',
@@ -56,6 +55,11 @@ export default function AsesmenPage() {
   const [editing, setEditing] = useState<AssessmentView | null>(null);
   const [confirmDel, setConfirmDel] = useState<AssessmentView | null>(null);
 
+  // Tipe ujian dinamis — dikelola kurikulum (TO/ASAT/dst bisa ditambah).
+  const [examTypes, setExamTypes] = useState<ExamTypeView[]>([]);
+  const [showTypes, setShowTypes] = useState(false);
+  const [fTypeFilter, setFTypeFilter] = useState('');
+
   // Form state — nama otomatis disarankan dari jenis+mapel+jenjang.
   const [fType, setFType] = useState('SUMATIF');
   const [fMapel, setFMapel] = useState('');
@@ -74,6 +78,11 @@ export default function AsesmenPage() {
       })
       .catch(() => setError('Gagal memuat data awal.'));
     listSubjects().then(setSubjects).catch(() => {});
+    listExamTypes().then((ts) => {
+      setExamTypes(ts);
+      const first = ts.find((t) => t.isActive);
+      if (first) setFType((cur) => (ts.some((t) => t.code === cur) ? cur : first.code));
+    }).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -126,9 +135,10 @@ export default function AsesmenPage() {
       (a) =>
         (!q || a.name.toLowerCase().includes(q) || (a.subject?.name ?? '').toLowerCase().includes(q)) &&
         (!fSubject || a.subject?.name === fSubject) &&
-        (!fJenjang || String(a.exams?.[0]?.gradeLevel ?? a.class?.gradeLevel ?? '') === fJenjang),
+        (!fJenjang || String(a.exams?.[0]?.gradeLevel ?? a.class?.gradeLevel ?? '') === fJenjang) &&
+        (!fTypeFilter || a.type === fTypeFilter),
     );
-  }, [items, search, fSubject, fJenjang]);
+  }, [items, search, fSubject, fJenjang, fTypeFilter]);
   const subjectNames = useMemo(() => [...new Set(items.map((a) => a.subject?.name).filter((s): s is string => !!s))].sort(), [items]);
 
   async function onSubmitForm(e: React.FormEvent<HTMLFormElement>, target: AssessmentView | null) {
@@ -194,10 +204,10 @@ export default function AsesmenPage() {
       size="xl"
     >
       <form className="grid gap-4 sm:grid-cols-2" onSubmit={(e) => void onSubmitForm(e, target)}>
-        <Field label="Jenis">
-          <Select value={fType} onChange={(e) => setFType(e.target.value)} required searchable>
-            {TYPES.map((t) => (
-              <option key={t.key} value={t.key}>{t.label}</option>
+        <Field label="Tipe Ujian" hint="Ditambah/diubah lewat tombol Tipe Ujian di atas.">
+          <Select value={fType} onChange={(e) => setFType(e.target.value)} required>
+            {examTypes.filter((t) => t.isActive || t.code === fType).map((t) => (
+              <option key={t.code} value={t.code}>{t.code} — {t.label}</option>
             ))}
           </Select>
         </Field>
@@ -271,7 +281,12 @@ export default function AsesmenPage() {
       <PageTitle
         title="Asesmen & Ujian"
         subtitle="Satu asesmen = satu ujian per mapel & jenjang — jadwal, kode akses, soal, hasil & analisis dikelola di dalamnya."
-        actions={<Button size="sm" onClick={openNew}>+ Asesmen Baru</Button>}
+        actions={
+          <div className="flex gap-2">
+            <Button size="sm" variant="outline" onClick={() => setShowTypes(true)}>Tipe Ujian</Button>
+            <Button size="sm" onClick={openNew}>+ Asesmen Baru</Button>
+          </div>
+        }
       />
       {error ? (
         <p role="alert" className="mb-4 rounded-xl bg-red-50 px-4 py-3 text-sm font-medium text-red-700">{error}</p>
@@ -298,6 +313,12 @@ export default function AsesmenPage() {
             {years.map((y) => (
               <option key={y.id} value={y.id}>{y.name}{y.isActive ? ' (aktif)' : ''}</option>
             ))}
+          </Select>
+        </Field>
+        <Field label="Tipe" className="w-40">
+          <Select value={fTypeFilter} onChange={(e) => setFTypeFilter(e.target.value)}>
+            <option value="">Semua</option>
+            {examTypes.map((t) => <option key={t.code} value={t.code}>{t.code}</option>)}
           </Select>
         </Field>
         <Field label="Mapel" className="w-44">
@@ -377,6 +398,13 @@ export default function AsesmenPage() {
 
       {formModal(null)}
       {editing ? formModal(editing) : null}
+      <TypesModal
+        open={showTypes}
+        onClose={() => setShowTypes(false)}
+        onChanged={() => {
+          listExamTypes().then(setExamTypes).catch(() => {});
+        }}
+      />
 
       <Modal open={!!confirmDel} onClose={() => setConfirmDel(null)} title="Hapus Asesmen">
         <p className="text-sm text-sand-700">
@@ -391,5 +419,143 @@ export default function AsesmenPage() {
         </div>
       </Modal>
     </Shell>
+  );
+}
+
+
+/** Manajemen tipe ujian dinamis — tambah/ubah/nonaktifkan/hapus.
+ *  Tipe bawaan tak bisa dihapus & kodenya tak bisa diubah (stabilitas data). */
+function TypesModal({ open, onClose, onChanged }: { open: boolean; onClose: () => void; onChanged: () => void }) {
+  const [items, setItems] = useState<ExamTypeView[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [nCode, setNCode] = useState('');
+  const [nLabel, setNLabel] = useState('');
+  const { confirm, dialog: confirmDialog } = useConfirm();
+  const [editId, setEditId] = useState<string | null>(null);
+  const [eLabel, setELabel] = useState('');
+  const [eSort, setESort] = useState(0);
+
+  const load = useCallback(() => {
+    listExamTypes().then(setItems).catch(() => setError('Gagal memuat tipe ujian.'));
+  }, []);
+  useEffect(() => {
+    if (open) {
+      setError(null);
+      load();
+    }
+  }, [open, load]);
+
+  const submitNew = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await createExamType({ code: nCode, label: nLabel });
+      setNCode('');
+      setNLabel('');
+      load();
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menambah tipe.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveEdit = async (id: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await updateExamType(id, { label: eLabel, sortOrder: eSort });
+      setEditId(null);
+      load();
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menyimpan.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleActive = async (t: ExamTypeView) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await updateExamType(t.id, { isActive: !t.isActive });
+      load();
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal mengubah status.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (t: ExamTypeView) => {
+    if (!(await confirm({ title: `Hapus tipe "${t.code}"?`, body: 'Hanya bisa dihapus bila belum dipakai asesmen.', danger: true }))) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await deleteExamType(t.id);
+      load();
+      onChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menghapus.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal open={open} onClose={onClose} title="Tipe Ujian" size="lg">
+      <p className="mb-4 text-sm text-sand-600">
+        Tipe dipakai saat membuat asesmen (mis. <b>PAS</b>, <b>TO</b>, <b>ASAT</b>). Menonaktifkan menyembunyikan
+        dari pilihan tanpa mengubah data lama.
+      </p>
+      {error ? <p role="alert" className="mb-3 rounded-xl bg-red-50 px-4 py-2.5 text-sm font-medium text-red-700">{error}</p> : null}
+
+      <ul className="mb-5 divide-y divide-sand-100 rounded-2xl border border-sand-200">
+        {items.map((t) => (
+          <li key={t.id} className="flex flex-wrap items-center gap-2 px-4 py-2.5">
+            <span className={`w-16 font-mono text-sm font-black ${t.isActive ? 'text-primary-700' : 'text-sand-400 line-through'}`}>{t.code}</span>
+            {editId === t.id ? (
+              <>
+                <Input value={eLabel} onChange={(e) => setELabel(e.target.value)} className="min-w-40 flex-1" />
+                <Input type="number" min={0} value={eSort} onChange={(e) => setESort(Number(e.target.value) || 0)} className="w-20" title="Urutan tampil" />
+                <Button size="sm" disabled={busy} onClick={() => void saveEdit(t.id)}>Simpan</Button>
+                <Button size="sm" variant="ghost" onClick={() => setEditId(null)}>Batal</Button>
+              </>
+            ) : (
+              <>
+                <span className="min-w-0 flex-1 truncate text-sm text-sand-700">
+                  {t.label}
+                  {t.builtin ? <span className="ml-2 rounded bg-sand-100 px-1.5 py-0.5 text-[10px] font-bold text-sand-500">bawaan</span> : null}
+                </span>
+                <span className="text-[10px] text-sand-400">urut {t.sortOrder}</span>
+                <Button size="sm" variant="ghost" onClick={() => { setEditId(t.id); setELabel(t.label); setESort(t.sortOrder); }}>Ubah</Button>
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => void toggleActive(t)}>
+                  {t.isActive ? 'Nonaktifkan' : 'Aktifkan'}
+                </Button>
+                {!t.builtin ? (
+                  <Button size="sm" variant="ghost" className="text-red-600" disabled={busy} onClick={() => void remove(t)}>Hapus</Button>
+                ) : null}
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+
+      <form onSubmit={(e) => void submitNew(e)} className="flex flex-wrap items-end gap-2 rounded-2xl bg-sand-50 p-4">
+        <Field label="Kode" className="w-28">
+          <Input value={nCode} onChange={(e) => setNCode(e.target.value.toUpperCase())} required minLength={2} maxLength={20} placeholder="TO" className="font-mono uppercase" />
+        </Field>
+        <Field label="Nama lengkap" className="min-w-48 flex-1">
+          <Input value={nLabel} onChange={(e) => setNLabel(e.target.value)} required minLength={3} placeholder="Try Out" />
+        </Field>
+        <Button type="submit" disabled={busy}>+ Tambah</Button>
+      </form>
+      {confirmDialog}
+    </Modal>
   );
 }

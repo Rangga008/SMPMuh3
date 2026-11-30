@@ -7,8 +7,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
-  Query,
-} from '@nestjs/common';
+  Query, Res } from '@nestjs/common';
 import { PERMISSIONS, type AuthUser } from '@smpmuh3/types';
 import { CurrentUser } from '../identity/decorators/current-user.decorator';
 import { RequirePermission } from '../identity/decorators/require-permission.decorator';
@@ -31,6 +30,7 @@ import {
   UpdatePayScaleDto,
 } from './dto/payroll.dto';
 import { PayrollService } from './payroll.service';
+import type { Response } from 'express';
 
 @Controller('admin/payroll')
 export class PayrollController {
@@ -295,6 +295,22 @@ export class PayrollController {
   @RequirePermission(PERMISSIONS.PAYROLL_READ)
   run(@Param('id', ParseUUIDPipe) id: string) {
     return this.payroll.getRun(id);
+  }
+
+  /** Ekspor rekap payroll — Excel/PDF dengan total per tipe honor & potongan. */
+  @Get('runs/:id/export')
+  @RequirePermission(PERMISSIONS.PAYROLL_READ)
+  async exportRun(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Res() res: Response,
+    @Query('format') format = 'xlsx',
+  ) {
+    const result = format === 'pdf' ? await this.payroll.exportRunPdf(id) : await this.payroll.exportRunXlsx(id);
+    res.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`);
+    res.setHeader('Content-Type', format === 'pdf'
+      ? 'application/pdf'
+      : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.send(result.buffer);
   }
 
   @Post('runs')

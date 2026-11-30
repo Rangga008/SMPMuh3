@@ -17,7 +17,6 @@ import {
 } from 'class-validator';
 import { EMPLOYEE_TYPES } from '@smpmuh3/types';
 import type { EmployeeType } from '@smpmuh3/types';
-import type { AssessmentType } from '@prisma/client';
 
 const emptyToUndefined = () =>
   Transform(({ value }: { value: unknown }) =>
@@ -491,8 +490,12 @@ export class AssessmentDto {
   @MaxLength(160)
   name!: string;
 
-  @IsIn(['FORMATIF', 'SUMATIF', 'PTS', 'PAS'])
-  type!: AssessmentType;
+  // Kode tipe dinamis dari tabel exam_types — validasi keberadaan/keaktifan
+  // dilakukan di service (bukan IsIn baku) karena tipe bisa ditambah kurikulum.
+  @IsString()
+  @MinLength(2)
+  @MaxLength(20)
+  type!: string;
 
   @IsOptional()
   @IsInt()
@@ -529,8 +532,10 @@ export class AssessmentUpdateDto {
   name?: string;
 
   @IsOptional()
-  @IsIn(['FORMATIF', 'SUMATIF', 'PTS', 'PAS'])
-  type?: AssessmentType;
+  @IsString()
+  @MinLength(2)
+  @MaxLength(20)
+  type?: string;
 
   @IsOptional()
   @IsInt()
@@ -572,4 +577,43 @@ export class CalendarEventDto {
   @IsOptional()
   @IsUUID()
   academicYearId?: string;
+}
+
+export class ExamTypeDto {
+  @IsString()
+  @MinLength(2)
+  @MaxLength(20)
+  code!: string;
+
+  @IsString()
+  @MinLength(3)
+  @MaxLength(120)
+  label!: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  sortOrder?: number;
+}
+
+export class ExamTypeUpdateDto {
+  @IsOptional()
+  @IsString()
+  @MinLength(2)
+  @MaxLength(20)
+  code?: string;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(3)
+  @MaxLength(120)
+  label?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  sortOrder?: number;
+
+  @IsOptional()
+  isActive?: boolean;
 }

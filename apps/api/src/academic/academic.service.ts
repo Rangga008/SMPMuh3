@@ -1645,6 +1645,64 @@ export class AcademicService {
   /** Asesmen = ujian itu sendiri (per mapel + jenjang). Membuat asesmen
    *  sekaligus membuat ujian pendamping CBT 1:1 — jadwal/sesi/kode diatur
    *  dari tab Ujian pada detail asesmen. */
+  // ---------- Tipe ujian dinamis ----------
+
+  /** Pastikan kode tipe ada & aktif — mengembalikan kode dinormalisasi (uppercase). */
+  private async requireExamType(code: string): Promise<string> {
+    const c = code.trim().toUpperCase();
+    const t = await this.prisma.examType.findUnique({ where: { code: c } });
+    if (!t) throw new BadRequestException(`Tipe ujian "${c}" tidak dikenal — kelola di pengaturan tipe ujian.`);
+    if (!t.isActive) throw new BadRequestException(`Tipe ujian "${c}" sedang nonaktif.`);
+    return c;
+  }
+
+  listExamTypes() {
+    return this.prisma.examType.findMany({ orderBy: [{ sortOrder: 'asc' }, { code: 'asc' }] });
+  }
+
+  async createExamType(dto: { code: string; label: string; sortOrder?: number }, actorId: string) {
+    const code = dto.code.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (code.length < 2) throw new BadRequestException('Kode tipe minimal 2 huruf/angka.');
+    const dup = await this.prisma.examType.findUnique({ where: { code } });
+    if (dup) throw new ConflictException(`Kode "${code}" sudah dipakai.`);
+    const t = await this.prisma.examType.create({
+      data: { code, label: dto.label.trim(), sortOrder: dto.sortOrder ?? 99 },
+    });
+    await this.audit.log({ actorId, action: 'exam-type.create', entity: 'exam_type', entityId: t.id });
+    return t;
+  }
+
+  async updateExamType(id: string, dto: { code?: string; label?: string; sortOrder?: number; isActive?: boolean }, actorId: string) {
+    const cur = await this.prisma.examType.findUniqueOrThrow({ where: { id } });
+    const data: Prisma.ExamTypeUpdateInput = {};
+    if (dto.code !== undefined) {
+      const code = dto.code.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (code.length < 2) throw new BadRequestException('Kode tipe minimal 2 huruf/angka.');
+      if (cur.builtin && code !== cur.code) {
+        throw new BadRequestException('Kode tipe bawaan tidak bisa diubah — nonaktifkan saja bila tidak dipakai.');
+      }
+      const dup = await this.prisma.examType.findFirst({ where: { code, id: { not: id } } });
+      if (dup) throw new ConflictException(`Kode "${code}" sudah dipakai.`);
+      data.code = code; // FK onUpdate:Cascade mengikutsertakan asesmen terkait
+    }
+    if (dto.label !== undefined) data.label = dto.label.trim();
+    if (dto.sortOrder !== undefined) data.sortOrder = dto.sortOrder;
+    if (dto.isActive !== undefined) data.isActive = dto.isActive;
+    const t = await this.prisma.examType.update({ where: { id }, data });
+    await this.audit.log({ actorId, action: 'exam-type.update', entity: 'exam_type', entityId: id });
+    return t;
+  }
+
+  async deleteExamType(id: string, actorId: string) {
+    const cur = await this.prisma.examType.findUniqueOrThrow({ where: { id } });
+    if (cur.builtin) throw new BadRequestException('Tipe bawaan tidak bisa dihapus — nonaktifkan saja.');
+    const used = await this.prisma.assessment.count({ where: { typeCode: cur.code } });
+    if (used) throw new ConflictException(`Tipe ini dipakai ${used} asesmen — nonaktifkan saja, jangan dihapus.`);
+    const r = await this.prisma.examType.delete({ where: { id } });
+    await this.audit.log({ actorId, action: 'exam-type.delete', entity: 'exam_type', entityId: id });
+    return r;
+  }
+
   async createAssessment(dto: AssessmentDto, actorId: string) {
     let classIds = dto.classIds ?? [];
     if (!classIds.length) {
@@ -1654,12 +1712,13 @@ export class AcademicService {
       });
       classIds = cs.map((c) => c.id);
     }
+    const typeCode = await this.requireExamType(dto.type);
     const now = new Date();
     const [assessment] = await this.prisma.$transaction([
       this.prisma.assessment.create({
         data: {
           name: dto.name,
-          type: dto.type,
+          typeCode,
           maxScore: dto.maxScore ?? 100,
           subjectId: dto.subjectId,
           classId: dto.classId ?? null,
@@ -1697,6 +1756,7 @@ export class AcademicService {
       include: {
         subject: { select: { code: true, name: true } },
         class: { select: { name: true } },
+        typeRef: { select: { label: true } },
         exams: {
           select: {
             id: true, code: true, title: true, status: true, subjectId: true,
@@ -1708,7 +1768,10 @@ export class AcademicService {
         _count: { select: { grades: true, questions: true } },
       },
       orderBy: { createdAt: 'desc' },
-    });
+    }).then((rows) =>
+      // Kompatibilitas bentuk respons lama — frontend membaca `type`.
+      rows.map((a) => ({ ...a, type: a.typeCode, typeLabel: a.typeRef?.label ?? a.typeCode })),
+    );
   }
 
   async getAssessment(id: string) {
@@ -1792,7 +1855,7 @@ export class AcademicService {
   async updateAssessment(id: string, dto: AssessmentUpdateDto, _actorId: string) {
     const data: Prisma.AssessmentUpdateInput = {};
     if (dto.name !== undefined) data.name = dto.name.trim();
-    if (dto.type !== undefined) data.type = dto.type;
+    if (dto.type !== undefined) data.typeRef = { connect: { code: await this.requireExamType(dto.type) } };
     if (dto.maxScore !== undefined) data.maxScore = dto.maxScore;
     if (dto.subjectId !== undefined) {
       data.subject = dto.subjectId ? { connect: { id: dto.subjectId } } : { disconnect: true };

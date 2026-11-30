@@ -25,6 +25,8 @@ import { RequirePermission } from '../identity/decorators/require-permission.dec
 import { AcademicService } from './academic.service';
 import {
   AssessmentDto,
+  ExamTypeDto,
+  ExamTypeUpdateDto,
   AssessmentUpdateDto,
   CalendarEventDto,
   ClassDto,
@@ -664,6 +666,31 @@ export class AcademicController {
   @RequirePermission(M)
   deleteSchedule(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.academic.deleteScheduleEntry(id, u.id);
+  }
+
+  // ---------- Tipe ujian dinamis ----------
+  @Get('exam-types')
+  @RequirePermission(R)
+  examTypes() {
+    return this.academic.listExamTypes();
+  }
+
+  @Post('exam-types')
+  @RequirePermission(M)
+  createExamType(@CurrentUser() u: AuthUser, @Body() dto: ExamTypeDto) {
+    return this.academic.createExamType(dto, u.id);
+  }
+
+  @Patch('exam-types/:id')
+  @RequirePermission(M)
+  updateExamType(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ExamTypeUpdateDto) {
+    return this.academic.updateExamType(id, dto, u.id);
+  }
+
+  @Delete('exam-types/:id')
+  @RequirePermission(M)
+  deleteExamType(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.academic.deleteExamType(id, u.id);
   }
 
   // ---------- Assessments & grades ----------

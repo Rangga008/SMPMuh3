@@ -3,7 +3,10 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
+  type OnModuleDestroy,
+  type OnModuleInit,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { randomBytes } from 'crypto';
@@ -71,7 +74,58 @@ function gradeAnswer(
 }
 
 @Injectable()
-export class CbtService {
+export class CbtService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(CbtService.name);
+  private sweepTimer: ReturnType<typeof setInterval> | null = null;
+  private sweeping = false;
+
+  /** Penyapu auto-submit — sesi yang kedaluwarsa HARUS dinilai walau siswa
+   *  menutup aplikasi dan tak pernah kembali. Tanpa ini finalisasi hanya
+   *  terjadi saat siswa aktif menyentuh sesi (ensureLive) — attempt bisa
+   *  menggantung STARTED selamanya dan tak pernah muncul nilainya. */
+  onModuleInit() {
+    const run = () => this.sweepExpired().catch((e) => this.logger.warn(`Penyapu auto-submit: ${(e as Error).message}`));
+    this.sweepTimer = setInterval(run, 30_000);
+    // Sapu awal saat boot — sesi kedaluwarsa selama server mati ikut dinilai.
+    void run();
+  }
+
+  onModuleDestroy() {
+    if (this.sweepTimer) clearInterval(this.sweepTimer);
+  }
+
+  /** Nilai semua sesi STARTED yang deadline-nya lewat. Re-entrancy dijaga
+   *  flag — sapuan 100+ sesi deadline bersamaan bisa makan waktu dan tak
+   *  boleh ditumpuk sapuan berikutnya. */
+  async sweepExpired(examId?: string): Promise<number> {
+    if (this.sweeping) return 0;
+    this.sweeping = true;
+    try {
+      const expired = await this.prisma.examAttempt.findMany({
+        where: {
+          status: 'STARTED',
+          deadline: { lt: new Date() },
+          ...(examId ? { examId } : {}),
+        },
+        select: { id: true },
+        take: 300,
+      });
+      let done = 0;
+      for (const a of expired) {
+        try {
+          await this.finalize(a.id, undefined, 'auto');
+          done++;
+        } catch (e) {
+          this.logger.warn(`Auto-submit sesi ${a.id} gagal: ${(e as Error).message}`);
+        }
+      }
+      if (done) this.logger.log(`Auto-submit: ${done} sesi kedaluwarsa dinilai.`);
+      return done;
+    } finally {
+      this.sweeping = false;
+    }
+  }
+
   // ── Cache in-memory untuk data statis ujian ─────────────────────────────
   // Satu sesi ujian diikuti 100+ siswa serentak dari lab (1 IP NAT) — semua
   // memuat paket soal & himpunan id soal yang IDENTIK. Tanpa cache, setiap
@@ -234,7 +288,7 @@ export class CbtService {
         subject: { select: { name: true, code: true } },
         assessment: {
           select: {
-            id: true, name: true, type: true, subjectId: true,
+            id: true, name: true, typeCode: true, subjectId: true,
             subject: { select: { name: true, code: true } },
             _count: { select: { questions: true } },
           },
@@ -1196,6 +1250,9 @@ export class CbtService {
 
   /** Monitor live per rombel — siapa masuk/sedang/selesai/belum + jawaban terisi. */
   async monitor(examId: string) {
+    // Konsistensi seketika — sesi kedaluwarsa ujian ini dinilai sebelum
+    // monitor dibaca, tanpa menunggu tick penyapu berikutnya.
+    await this.sweepExpired(examId);
     const exam = await this.prisma.exam.findUnique({
       where: { id: examId },
       include: {

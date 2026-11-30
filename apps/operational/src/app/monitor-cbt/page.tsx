@@ -245,13 +245,13 @@ export default function MonitorCbtPage() {
               placeholder="🔍 Cari siswa — nama atau NIS…"
               className="w-full max-w-md rounded-xl border border-sand-200 bg-white px-4 py-2.5 text-sm shadow-card outline-none transition focus:border-primary-400"
             />
-            {q ? <p className="mt-1.5 text-xs text-sand-500">Menampilkan siswa yang cocok di semua kelas — kosongkan untuk kembali per kelas.</p> : null}
+            {q ? <p className="mt-1.5 text-xs text-sand-500">{openClass ? 'Pencarian dibatasi kelas yang sedang dibuka.' : 'Menampilkan siswa yang cocok di semua kelas — buka satu kelas untuk membatasi.'}</p> : null}
           </div>
 
           {!monitor ? <p className="p-5 text-sm text-sand-400">Memuat monitor…</p> : null}
 
           {/* Mode pencarian: siswa cocok dari semua kelas, dikelompokkan per kelas */}
-          {monitor && q ? (
+          {monitor && q && !openClass ? (
             <div className="space-y-4">
               {monClasses.map((c) => {
                 const hits = c.students.filter(matchStudent);
@@ -294,12 +294,15 @@ export default function MonitorCbtPage() {
           ) : null}
 
           {/* Detail siswa satu kelas — daftar kartu responsif (bukan tabel). */}
-          {monitor && !q && openClass ? (
+          {monitor && openClass ? (
             <Widget title={`${openClass.className} — ${openClass.done}/${openClass.total} selesai`}
               subtitle={exam ? `Jendela ${dt(exam.startAt)}–${dt(exam.endAt)}` : 'Jendela ujian utama'}
               action={<Button size="sm" variant="outline" onClick={() => setClassId(null)}>← Semua kelas</Button>}>
+              {/* Saat pencarian aktif: hasil dibatasi kelas ini saja — tidak
+                  bocor ke kelas lain walau namanya mirip. */}
+              {q ? <p className="px-4 pt-3 text-xs text-sand-500">{openClass.students.filter(matchStudent).length} siswa cocok di kelas ini.</p> : null}
               <ul className="divide-y divide-sand-100">
-                {[...openClass.students].sort((a, b) => (b.flags.length - a.flags.length) || a.name.localeCompare(b.name)).map(studentRow)}
+                {[...openClass.students.filter(matchStudent)].sort((a, b) => (b.flags.length - a.flags.length) || a.name.localeCompare(b.name)).map(studentRow)}
               </ul>
             </Widget>
           ) : null}

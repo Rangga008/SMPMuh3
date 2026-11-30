@@ -264,7 +264,7 @@ async function main() {
 
   // ---------- CBT: asesmen + ujian OPEN ----------
   const assessment = await prisma.assessment.create({
-    data: { name: 'ASAS Ganjil 2026', type: 'PAS', academicYearId: year.id, maxScore: 100 },
+    data: { name: 'ASAS Ganjil 2026', typeCode: 'PAS', academicYearId: year.id, maxScore: 100 },
   });
   const startAt = wib(ty, tmo, td, 7, 0);
   const endAt = new Date(Date.now() + 2 * 86400_000);

@@ -1364,12 +1364,7 @@ enum AttendanceStatus {
   ABSENT
 }
 
-enum AssessmentType {
-  FORMATIF
-  SUMATIF
-  PTS
-  PAS
-}
+
 
 model Student {
   id           String        @id @default(uuid()) @db.Uuid
@@ -1716,16 +1711,31 @@ model ExtracurricularMember {
   @@map("extracurricular_members")
 }
 
+/** Tipe ujian dinamis (SUMATIF/PAS/TO/ASAT/dst) — dikelola kurikulum, bukan
+ *  enum baku, karena tiap sekolah punya penamaan & jenis asesmen sendiri. */
+model ExamType {
+  id          String       @id @default(uuid()) @db.Uuid
+  code        String       @unique // "PAS", "TO" — tampil di badge/laporan
+  label       String       // nama lengkap — "Penilaian Akhir Semester"
+  sortOrder   Int          @default(0) @map("sort_order")
+  isActive    Boolean      @default(true) @map("is_active")
+  builtin     Boolean      @default(false) // bawaan sistem — tidak bisa dihapus
+  assessments Assessment[]
+
+  @@map("exam_types")
+}
+
 model Assessment {
   id             String         @id @default(uuid()) @db.Uuid
   subjectId      String?        @map("subject_id") @db.Uuid // legacy: dulu asesmen = bank soal per mapel
   classId        String?        @map("class_id") @db.Uuid
   academicYearId String         @map("academic_year_id") @db.Uuid
   name           String // e.g. "ASAS Ganjil 2026" — kini payung periode ujian
-  type           AssessmentType
+  typeCode       String         @map("type_code")
   maxScore       Int            @default(100) @map("max_score")
   createdAt      DateTime       @default(now()) @map("created_at")
 
+  typeRef      ExamType     @relation(fields: [typeCode], references: [code], onUpdate: Cascade, onDelete: Restrict)
   subject      Subject?     @relation(fields: [subjectId], references: [id], onDelete: Cascade)
   class        Class?       @relation(fields: [classId], references: [id], onDelete: SetNull)
   academicYear AcademicYear @relation(fields: [academicYearId], references: [id])

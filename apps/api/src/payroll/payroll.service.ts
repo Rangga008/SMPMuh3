@@ -6,6 +6,8 @@ import {
 } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
+import * as XLSX from 'xlsx';
+import PDFDocument from 'pdfkit';
 import { PrismaService } from '../core/prisma/prisma.service';
 import type {
   AttendanceEntryDto,
@@ -1419,6 +1421,239 @@ export class PayrollService {
     });
     await this.audit.log({ actorId, action: 'payroll.run.reopen', entity: 'payroll_run', entityId: id });
     return u;
+  }
+
+  /**
+   * Rekap payroll run untuk ekspor — satu baris per pegawai dengan kolom
+   * per-tipe honor & per-tipe potongan, plus baris total keseluruhan.
+   */
+  private async buildRecap(runId: string) {
+    const run = await this.getRun(runId);
+    if (!run) throw new NotFoundException('Run tidak ditemukan');
+
+    type Line = (typeof run.items)[number]['lines'][number];
+    const honorLabels = new Set<string>();
+    const dedLabels = new Set<string>();
+    for (const it of run.items) {
+      for (const ln of it.lines) {
+        if (ln.kind === 'HONOR') honorLabels.add(ln.label);
+        if (ln.kind === 'DEDUCTION') dedLabels.add(ln.label);
+      }
+    }
+    const honorCols = [...honorLabels].sort((a, b) => a.localeCompare(b, 'id'));
+    const dedCols = [...dedLabels].sort((a, b) => a.localeCompare(b, 'id'));
+
+    const rows = run.items.map((it) => {
+      const sum = (kind: Line['kind']) => it.lines.filter((l) => l.kind === kind).reduce((acc, l) => acc + l.amount, 0);
+      const byLabel = (kind: Line['kind'], label: string) =>
+        it.lines.filter((l) => l.kind === kind && l.label === label).reduce((acc, l) => acc + l.amount, 0);
+      const honorMap = Object.fromEntries(honorCols.map((h) => [h, byLabel('HONOR', h)]));
+      const dedMap = Object.fromEntries(dedCols.map((d) => [d, byLabel('DEDUCTION', d)]));
+      return {
+        nip: it.employee.nip ?? '-',
+        name: it.employee.name,
+        duty: it.employee.additionalDuty ?? it.employee.staffKind ?? it.employee.type ?? '-',
+        base: sum('BASE'),
+        transport: sum('TRANSPORT'),
+        bos: sum('BOS_HONOR'),
+        honors: honorMap,
+        totalHonor: sum('HONOR') + sum('BOS_HONOR'),
+        deductions: dedMap,
+        loan: sum('LOAN'),
+        pension: sum('PENSION'),
+        totalDeduction: sum('DEDUCTION') + sum('LOAN') + sum('PENSION'),
+        gross: it.grossAmount,
+        net: it.netAmount,
+      };
+    });
+
+    const totals = rows.reduce(
+      (acc, r) => {
+        acc.base += r.base;
+        acc.transport += r.transport;
+        acc.bos += r.bos;
+        acc.totalHonor += r.totalHonor;
+        acc.loan += r.loan;
+        acc.pension += r.pension;
+        acc.totalDeduction += r.totalDeduction;
+        acc.gross += r.gross;
+        acc.net += r.net;
+        for (const h of honorCols) acc.honors[h] = (acc.honors[h] ?? 0) + r.honors[h]!;
+        for (const d of dedCols) acc.deductions[d] = (acc.deductions[d] ?? 0) + r.deductions[d]!;
+        return acc;
+      },
+      {
+        base: 0, transport: 0, bos: 0, totalHonor: 0, loan: 0, pension: 0,
+        totalDeduction: 0, gross: 0, net: 0,
+        honors: {} as Record<string, number>, deductions: {} as Record<string, number>,
+      },
+    );
+    return { run, rows, honorCols, dedCols, totals };
+  }
+
+  /** Ekspor rekap payroll sebagai Excel (.xlsx). */
+  async exportRunXlsx(runId: string): Promise<{ filename: string; buffer: Buffer }> {
+    const { run, rows, honorCols, dedCols, totals } = await this.buildRecap(runId);
+    const head = [
+      'No', 'NIP', 'Nama', 'Kedudukan',
+      'Gaji Pokok', 'Transport',
+      ...honorCols.map((h) => `Honor: ${h}`),
+      ...(honorCols.length ? ['Total Honor'] : []),
+      'Honor BOS',
+      ...dedCols.map((d) => `Potongan: ${d}`),
+      ...(dedCols.length ? ['Total Potongan'] : []),
+      'Cicilan Pinjaman', 'Dana Pensiun',
+      'Total Kotor', 'Total Terima',
+    ];
+    const body = rows.map((r, i) => [
+      i + 1, r.nip, r.name, r.duty,
+      r.base, r.transport,
+      ...honorCols.map((h) => r.honors[h] ?? 0),
+      ...(honorCols.length ? [r.totalHonor] : []),
+      r.bos,
+      ...dedCols.map((d) => r.deductions[d] ?? 0),
+      ...(dedCols.length ? [r.totalDeduction] : []),
+      r.loan, r.pension,
+      r.gross, r.net,
+    ]);
+    const totalRow = [
+      '', '', 'TOTAL', '',
+      totals.base, totals.transport,
+      ...honorCols.map((h) => totals.honors[h] ?? 0),
+      ...(honorCols.length ? [totals.totalHonor] : []),
+      totals.bos,
+      ...dedCols.map((d) => totals.deductions[d] ?? 0),
+      ...(dedCols.length ? [totals.totalDeduction] : []),
+      totals.loan, totals.pension,
+      totals.gross, totals.net,
+    ];
+    const ws = XLSX.utils.aoa_to_sheet([
+      [`REKAP PAYROLL — Bulan ${run.month}`],
+      [`Periode: ${run.month} · Status: ${run.status}${run.academicYear?.name ? ` · TA ${run.academicYear.name}` : ''}`],
+      [],
+      head,
+      ...body,
+      totalRow,
+    ]);
+    ws['!cols'] = head.map((h, i) => ({ wch: i === 2 ? 28 : i === 1 ? 14 : i === 3 ? 16 : h.length + 4 }));
+    const fmt = '#,##0';
+    for (let r = 4; r < 4 + body.length + 1; r++) {
+      for (let c = 4; c < head.length; c++) {
+        const cell = ws[XLSX.utils.encode_cell({ r, c })];
+        if (cell && typeof cell.v === 'number') cell.z = fmt;
+      }
+    }
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Rekap Payroll');
+    const buffer = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+    return { filename: `rekap-payroll-${run.month}.xlsx`, buffer };
+  }
+
+  /** Ekspor rekap payroll sebagai PDF landscape — honor & potongan di blok terpisah. */
+  async exportRunPdf(runId: string): Promise<{ filename: string; buffer: Buffer }> {
+    const { run, rows, honorCols, dedCols, totals } = await this.buildRecap(runId);
+    const money = (v: number) => (v === 0 ? '-' : new Intl.NumberFormat('id-ID').format(Math.round(v)));
+
+    const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margin: 30 });
+    const chunks: Buffer[] = [];
+    doc.on('data', (c: Buffer) => chunks.push(c));
+    const done = new Promise<Buffer>((resolve) => doc.on('end', () => resolve(Buffer.concat(chunks))));
+
+    doc.fontSize(14).font('Helvetica-Bold').text(`REKAP PAYROLL — Bulan ${run.month}`, { align: 'center' });
+    doc.fontSize(9).font('Helvetica')
+      .text(`Periode: ${run.month} · Status: ${run.status}${run.academicYear?.name ? ` · TA ${run.academicYear.name}` : ''}`, { align: 'center' })
+      .moveDown(0.8);
+
+    const colW = { no: 22, name: 118 };
+    const x0 = 30;
+    const rowH = 14;
+    let y = doc.y;
+
+    const drawRow = (cells: { t: string; w: number; align?: 'left' | 'right' }[], bold = false, fill?: string) => {
+      let x = x0;
+      const yy = y;
+      if (fill) {
+        const totalW = cells.reduce((acc, c) => acc + c.w, 0);
+        doc.rect(x0, yy, totalW, rowH).fill(fill);
+        doc.fillColor('#000');
+      }
+      if (bold) doc.font('Helvetica-Bold'); else doc.font('Helvetica');
+      doc.fontSize(7);
+      for (const c of cells) {
+        doc.text(c.t, x + 2, yy + 3, { width: c.w - 4, align: c.align ?? 'right', lineBreak: false, ellipsis: true });
+        x += c.w;
+      }
+      doc.strokeColor('#999').lineWidth(0.4);
+      let xl = x0;
+      for (const c of cells) {
+        doc.rect(xl, yy, c.w, rowH).stroke();
+        xl += c.w;
+      }
+      y += rowH;
+    };
+
+    const blocks: { title: string; headers: string[]; rowCells: (r: (typeof rows)[number]) => string[]; totalCells: string[] }[] = [
+      {
+        title: 'A. Identitas & Pendapatan Tetap',
+        headers: ['No', 'Nama / Kedudukan', 'Gaji Pokok', 'Transport'],
+        rowCells: (r) => ['', `${r.name} — ${r.duty}`, money(r.base), money(r.transport)],
+        totalCells: ['', 'TOTAL', money(totals.base), money(totals.transport)],
+      },
+      {
+        title: 'B. Rincian Honor per Tipe',
+        headers: ['No', 'Nama', ...honorCols, 'Total Honor', 'Honor BOS'],
+        rowCells: (r) => ['', r.name, ...honorCols.map((h) => money(r.honors[h] ?? 0)), money(r.totalHonor - r.bos), money(r.bos)],
+        totalCells: ['', 'TOTAL', ...honorCols.map((h) => money(totals.honors[h] ?? 0)), money(totals.totalHonor - totals.bos), money(totals.bos)],
+      },
+      {
+        title: 'C. Rincian Potongan per Tipe',
+        headers: ['No', 'Nama', ...dedCols, 'Pinjaman', 'Pensiun', 'Total Potongan'],
+        rowCells: (r) => ['', r.name, ...dedCols.map((d) => money(r.deductions[d] ?? 0)), money(r.loan), money(r.pension), money(r.totalDeduction)],
+        totalCells: ['', 'TOTAL', ...dedCols.map((d) => money(totals.deductions[d] ?? 0)), money(totals.loan), money(totals.pension), money(totals.totalDeduction)],
+      },
+      {
+        title: 'D. Rekapitulasi Akhir',
+        headers: ['No', 'Nama', 'Total Kotor', 'Total Potongan', 'Total Terima'],
+        rowCells: (r) => ['', r.name, money(r.gross), money(r.totalDeduction), money(r.net)],
+        totalCells: ['', 'TOTAL', money(totals.gross), money(totals.totalDeduction), money(totals.net)],
+      },
+    ];
+
+    for (const [bi, blk] of blocks.entries()) {
+      if (bi > 0) doc.addPage();
+      y = 60;
+      doc.fontSize(11).font('Helvetica-Bold').text(blk.title, x0, y);
+      y += 18;
+      const nVar = Math.max(1, blk.headers.length - 2);
+      const availW = 812 - colW.no - colW.name;
+      const varW = Math.max(46, Math.floor(availW / nVar));
+      const widths = blk.headers.map((_, i) => (i === 0 ? colW.no : i === 1 ? colW.name : varW));
+      const headCells = blk.headers.map((h, i) => ({ t: h, w: widths[i]!, align: i < 2 ? ('left' as const) : ('right' as const) }));
+      drawRow(headCells, true, '#e8e4dc');
+      rows.forEach((r, i) => {
+        if (y + rowH > 560) {
+          doc.addPage();
+          y = 60;
+          drawRow(headCells, true, '#e8e4dc');
+        }
+        const cells = blk.rowCells(r).map((t, ci) => ({
+          t: ci === 0 ? String(i + 1) : t,
+          w: widths[ci]!,
+          align: (ci === 1 || ci === 0 ? 'left' : 'right') as 'left' | 'right',
+        }));
+        drawRow(cells);
+      });
+      const tcells = blk.totalCells.map((t, ci) => ({
+        t, w: widths[ci]!, align: (ci < 2 ? 'left' : 'right') as 'left' | 'right',
+      }));
+      drawRow(tcells, true, '#f3efe6');
+    }
+
+    doc.fontSize(7).fillColor('#666')
+      .text(`Diekspor ${new Date().toLocaleString('id-ID')} — angka dalam Rupiah, "-" berarti nol.`, x0, 570, { width: 780 });
+    doc.end();
+    const buffer = await done;
+    return { filename: `rekap-payroll-${run.month}.pdf`, buffer };
   }
 
   async deleteRun(id: string, actorId: string) {

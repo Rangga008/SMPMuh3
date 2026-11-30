@@ -1959,7 +1959,8 @@ export interface AssessmentExamView {
 export interface AssessmentView {
   id: string;
   name: string;
-  type: 'FORMATIF' | 'SUMATIF' | 'PTS' | 'PAS';
+  type: string; // kode tipe dinamis dari exam_types
+  typeLabel?: string;
   maxScore: number;
   /** Asesmen = ujian per mapel + jenjang. class/subject null hanya pada data lama. */
   subject?: { code: string; name: string } | null;
@@ -1977,6 +1978,23 @@ export const listAssessments = (academicYearId?: string, classId?: string) => {
 };
 export const createAssessment = (dto: Record<string, unknown>) =>
   req<AssessmentView>('/assessments', { method: 'POST', json: dto });
+
+// ---------- Tipe ujian dinamis ----------
+export interface ExamTypeView {
+  id: string;
+  code: string;
+  label: string;
+  sortOrder: number;
+  isActive: boolean;
+  builtin: boolean;
+}
+export const listExamTypes = () => req<ExamTypeView[]>('/exam-types');
+export const createExamType = (dto: { code: string; label: string; sortOrder?: number }) =>
+  req<ExamTypeView>('/exam-types', { method: 'POST', json: dto });
+export const updateExamType = (id: string, dto: Partial<{ code: string; label: string; sortOrder: number; isActive: boolean }>) =>
+  req<ExamTypeView>(`/exam-types/${id}`, { method: 'PATCH', json: dto });
+export const deleteExamType = (id: string) =>
+  req<unknown>(`/exam-types/${id}`, { method: 'DELETE' });
 export const getAssessment = (id: string) =>
   req<AssessmentView>(`/assessments/${id}`);
 export const ensureAssessmentExam = (id: string) =>

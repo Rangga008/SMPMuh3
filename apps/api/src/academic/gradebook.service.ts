@@ -481,7 +481,7 @@ export class GradebookService {
       select: {
         id: true,
         title: true,
-        assessment: { select: { name: true, type: true } },
+        assessment: { select: { name: true, typeCode: true } },
         _count: { select: { attempts: { where: { status: 'SUBMITTED' } } } },
       },
       orderBy: { startAt: 'desc' },
@@ -491,7 +491,7 @@ export class GradebookService {
       id: e.id,
       title: e.title,
       assessmentName: e.assessment.name,
-      type: e.assessment.type,
+      type: e.assessment.typeCode,
       submitted: e._count.attempts,
     }));
   }
