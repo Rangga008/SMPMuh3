@@ -292,19 +292,38 @@ export async function downloadFile(path: string, filename: string) {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-/** Unggah file multipart ber-otorisasi — untuk import Excel dsb. */
+/** Unggah file multipart ber-otorisasi — untuk import Excel dsb.
+ *  Ekstraksi error mengikuti format API bersarang {error:{message}} + refresh token
+ *  seperti req() — tanpa ini pesan validasi server tidak pernah tampil ke pengguna. */
 export async function uploadFile<T>(path: string, file: File): Promise<T> {
-  const tokens = getTokens();
-  const fd = new FormData();
-  fd.append('file', file);
-  const res = await fetch(`${API}${path}`, {
-    method: 'POST',
-    headers: tokens?.accessToken ? { Authorization: `Bearer ${tokens.accessToken}` } : {},
-    body: fd,
-  });
-  const body = (await res.json().catch(() => null)) as { message?: string } & T | null;
-  if (!res.ok) throw new ApiError((body as { message?: string } | null)?.message ?? 'Unggahan gagal.', res.status);
-  return body as T;
+  let tokens = getTokens();
+  const build = () => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return fd;
+  };
+  const headersOf = (t: typeof tokens) => (t?.accessToken ? { Authorization: `Bearer ${t.accessToken}` } : {});
+  let res = await fetch(`${API}${path}`, { method: 'POST', headers: headersOf(tokens), body: build() });
+  if (res.status === 401 && tokens?.refreshToken) {
+    tokens = await refreshTokens();
+    if (tokens) res = await fetch(`${API}${path}`, { method: 'POST', headers: headersOf(tokens), body: build() });
+  }
+  const body = (await res.json().catch(() => null)) as {
+    data?: T;
+    message?: string;
+    error?: { code?: string; message?: string; details?: unknown };
+  } | null;
+  if (!res.ok) {
+    const fields = (body?.error?.details as { fields?: unknown } | undefined)?.fields;
+    throw new ApiError(
+      Array.isArray(fields) && fields.length > 0
+        ? fields.map(String).join(' · ')
+        : (body?.error?.message ?? body?.message ?? `Unggahan gagal (${res.status})`),
+      res.status,
+      body?.error?.code,
+    );
+  }
+  return (body && typeof body === 'object' && 'data' in body ? body.data : body) as T;
 }
 /** Preview file terproteksi di tab baru — fetch blob dengan token lalu object URL.
  *  PDF/gambar tampil langsung di viewer browser; docx/xlsx terunduh (tak ada viewer). */

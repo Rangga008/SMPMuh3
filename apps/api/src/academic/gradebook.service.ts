@@ -541,26 +541,74 @@ export class GradebookService {
     if (book.submittedAt) throw new BadRequestException('Nilai sudah dikirim ke wali kelas — tarik kembali dulu bila perlu mengubah');
 
     const wb = parseXlsx(buffer);
-    const ws = wb.Sheets['Nilai'];
+    // Sheet nilai: bernama "Nilai" pada template utuh; bila guru menyalin ke workbook
+    // baru, pakai sheet pertama yang memuat kolom NIS/Nama.
+    let ws = wb.Sheets['Nilai'];
+    if (!ws) {
+      for (const nm of wb.SheetNames) {
+        const probe = XLSX.utils.sheet_to_json<(string | number)[]>(wb.Sheets[nm]!, { header: 1, defval: '', range: 0, blankrows: false });
+        const h = (probe[0] ?? []).map((x) => String(x).toLowerCase());
+        if (h.some((x) => x.includes('nis')) && h.some((x) => x.includes('nama'))) { ws = wb.Sheets[nm]; break; }
+      }
+    }
+    if (!ws) throw new BadRequestException('File bukan template nilai — unduh template terbaru dari halaman buku nilai');
+
     const wm = wb.Sheets['_meta'];
-    if (!ws || !wm) throw new BadRequestException('File bukan template nilai — unduh template terbaru dari halaman buku nilai');
+    let colMap = new Map<number, string>();
+    let studentMap = new Map<number, string>();
+    let viaMeta = false;
 
-    const metaRows = XLSX.utils.sheet_to_json<(string | number)[]>(wm, { header: 1, defval: '' });
-    if (String(metaRows[0]?.[1]) !== 'gradebook-template-v1' || String(metaRows[1]?.[1]) !== bookId) {
-      throw new BadRequestException('Template ini milik buku nilai lain — unduh template dari buku yang sedang dibuka');
+    if (wm) {
+      const metaRows = XLSX.utils.sheet_to_json<(string | number)[]>(wm, { header: 1, defval: '' });
+      const metaOk = String(metaRows[0]?.[1]) === 'gradebook-template-v1';
+      if (metaOk && String(metaRows[1]?.[1]) !== bookId) {
+        throw new BadRequestException('Template ini milik buku nilai lain — unduh template dari buku yang sedang dibuka');
+      }
+      if (metaOk) {
+        let section: 'none' | 'col' | 'row' = 'none';
+        for (const row of metaRows) {
+          if (row[0] === 'colIndex') { section = 'col'; continue; }
+          if (row[0] === 'rowIndex') { section = 'row'; continue; }
+          if (row[0] === 'type' || row[0] === 'bookId') continue;
+          if (section === 'col' && typeof row[0] === 'number') colMap.set(row[0], String(row[1]));
+          if (section === 'row' && typeof row[0] === 'number') studentMap.set(row[0], String(row[1]));
+        }
+        viaMeta = colMap.size > 0 && studentMap.size > 0;
+      }
     }
-    const colMap = new Map<number, string>();
-    const studentMap = new Map<number, string>();
-    let section: 'none' | 'col' | 'row' = 'none';
-    for (const row of metaRows) {
-      if (row[0] === 'colIndex') { section = 'col'; continue; }
-      if (row[0] === 'rowIndex') { section = 'row'; continue; }
-      if (row[0] === 'type' || row[0] === 'bookId') continue;
-      if (section === 'col' && typeof row[0] === 'number') colMap.set(row[0], String(row[1]));
-      if (section === 'row' && typeof row[0] === 'number') studentMap.set(row[0], String(row[1]));
-    }
-    if (!colMap.size || !studentMap.size) throw new BadRequestException('Peta template rusak — unduh ulang template');
 
+    if (!viaMeta) {
+      // ── Fallback tanpa _meta (Excel kadang merusak sheet tersembunyi saat
+      //    disimpan ulang): cocokkan kolom lewat header "Nama [KIND]" dan siswa
+      //    lewat NIS. Nama kolom harus persis seperti di buku. ──
+      colMap = new Map();
+      studentMap = new Map();
+      const data0 = XLSX.utils.sheet_to_json<(string | number)[]>(ws, { header: 1, defval: '' });
+      const head = data0[0] ?? [];
+      const stripKind = (h: string) => h.replace(/\s*\[[^\]]*\]\s*$/, '').trim().toLowerCase();
+      for (let ci = 3; ci < head.length; ci++) {
+        const hn = stripKind(String(head[ci] ?? ''));
+        const col = book.columns.find((c) => c.name.trim().toLowerCase() === hn);
+        if (col) colMap.set(ci, col.id);
+      }
+      if (!colMap.size) {
+        throw new BadRequestException(
+          'Tidak ada kolom yang cocok dengan buku ini — unduh template terbaru dari tombol ⬇ Template, jangan mengubah nama kolom/header',
+        );
+      }
+      const nisOf = new Map(book.rows.filter((r) => r.nis).map((r) => [String(r.nis).trim(), r.studentId] as const));
+      const nameOf = new Map(book.rows.map((r) => [r.name.trim().toLowerCase(), r.studentId] as const));
+      for (let r = 1; r < data0.length; r++) {
+        const rowArr = data0[r] ?? [];
+        const nis = String(rowArr[1] ?? '').trim();
+        const nm = String(rowArr[2] ?? '').trim().toLowerCase();
+        const sid = (nis && nisOf.get(nis)) || (nm && nameOf.get(nm)) || null;
+        if (sid) studentMap.set(r, sid);
+      }
+      if (!studentMap.size) {
+        throw new BadRequestException('Tidak ada siswa yang cocok — kolom NIS/Nama di file tidak sama dengan data kelas ini');
+      }
+    }
     const data = XLSX.utils.sheet_to_json<(string | number)[]>(ws, { header: 1, defval: '' });
     const perCol = new Map<string, { studentId: string; score: number | null }[]>();
     let filled = 0;
