@@ -1,3 +1,5 @@
+import * as XLSX from 'xlsx';
+import { parseXlsx } from '../core/xlsx-guard';
 import {
   BadRequestException,
   ForbiddenException,
@@ -497,6 +499,144 @@ export class GradebookService {
   }
 
   // ---------- Matriks wali kelas: siswa × semua mapel ----------
+  // ---------- Template & import nilai ----------
+
+  /** Template Excel kosong sesuai kolom buku — guru mengisi di Excel lalu import.
+   *  Sheet "Nilai": No/NIS/Nama + satu kolom per kolom nilai. Sheet "_meta" tersembunyi
+   *  memetakan kolom ke columnId & baris ke studentId agar import kebal suntingan nama. */
+  async templateXlsx(user: AuthUser, bookId: string): Promise<{ filename: string; buffer: Buffer }> {
+    const book = await this.getBook(user, bookId);
+    if (!book.canEdit) throw new ForbiddenException('Hanya pengampu mapel ini yang dapat mengunduh template');
+
+    const head = ['No', 'NIS', 'Nama', ...book.columns.map((c) => `${c.name} [${c.kind}]`)];
+    const body = book.rows.map((r) => [r.absenceNo ?? '', r.nis ?? '', r.name, ...book.columns.map(() => '')]);
+    const ws = XLSX.utils.aoa_to_sheet([head, ...body]);
+    ws['!cols'] = [{ wch: 5 }, { wch: 12 }, { wch: 30 }, ...book.columns.map((c) => ({ wch: Math.max(12, c.name.length + 4) }))];
+
+    const meta: (string | number)[][] = [
+      ['type', 'gradebook-template-v1'],
+      ['bookId', book.id],
+      [],
+      ['colIndex', 'columnId', 'name'],
+      ...book.columns.map((c, i) => [i + 3, c.id, c.name] as (string | number)[]),
+      [],
+      ['rowIndex', 'studentId', 'name'],
+      ...book.rows.map((r, i) => [i + 1, r.studentId, r.name] as (string | number)[]),
+    ];
+    const wm = XLSX.utils.aoa_to_sheet(meta);
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Nilai');
+    XLSX.utils.book_append_sheet(wb, wm, '_meta');
+    wb.Workbook = { Sheets: [{ name: 'Nilai', Hidden: 0 }, { name: '_meta', Hidden: 1 }] };
+    const safe = `${book.subject.code}-${book.class.name}`.replace(/[^\w.-]+/g, '_');
+    return { filename: `template-nilai-${safe}.xlsx`, buffer: XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer };
+  }
+
+  /** Import nilai dari template yang sudah diisi — per kolom memakai logika setEntries
+   *  yang sama. Sel kosong tidak mengubah nilai yang sudah ada. */
+  async importXlsx(user: AuthUser, bookId: string, buffer: Buffer) {
+    const book = await this.getBook(user, bookId);
+    if (!book.canEdit) throw new ForbiddenException('Hanya pengampu mapel ini yang dapat mengimpor nilai');
+    if (book.submittedAt) throw new BadRequestException('Nilai sudah dikirim ke wali kelas — tarik kembali dulu bila perlu mengubah');
+
+    const wb = parseXlsx(buffer);
+    const ws = wb.Sheets['Nilai'];
+    const wm = wb.Sheets['_meta'];
+    if (!ws || !wm) throw new BadRequestException('File bukan template nilai — unduh template terbaru dari halaman buku nilai');
+
+    const metaRows = XLSX.utils.sheet_to_json<(string | number)[]>(wm, { header: 1, defval: '' });
+    if (String(metaRows[0]?.[1]) !== 'gradebook-template-v1' || String(metaRows[1]?.[1]) !== bookId) {
+      throw new BadRequestException('Template ini milik buku nilai lain — unduh template dari buku yang sedang dibuka');
+    }
+    const colMap = new Map<number, string>();
+    const studentMap = new Map<number, string>();
+    let section: 'none' | 'col' | 'row' = 'none';
+    for (const row of metaRows) {
+      if (row[0] === 'colIndex') { section = 'col'; continue; }
+      if (row[0] === 'rowIndex') { section = 'row'; continue; }
+      if (row[0] === 'type' || row[0] === 'bookId') continue;
+      if (section === 'col' && typeof row[0] === 'number') colMap.set(row[0], String(row[1]));
+      if (section === 'row' && typeof row[0] === 'number') studentMap.set(row[0], String(row[1]));
+    }
+    if (!colMap.size || !studentMap.size) throw new BadRequestException('Peta template rusak — unduh ulang template');
+
+    const data = XLSX.utils.sheet_to_json<(string | number)[]>(ws, { header: 1, defval: '' });
+    const perCol = new Map<string, { studentId: string; score: number | null }[]>();
+    let filled = 0;
+    const bad: string[] = [];
+    for (let r = 1; r < data.length; r++) {
+      const studentId = studentMap.get(r);
+      if (!studentId) continue;
+      const rowArr = data[r] ?? [];
+      for (const [ci, columnId] of colMap) {
+        const raw = rowArr[ci];
+        if (raw === '' || raw == null) continue;
+        const n = typeof raw === 'number' ? raw : Number(String(raw).replace(',', '.'));
+        if (!Number.isFinite(n) || n < 0 || n > 1000) {
+          bad.push(`baris ${r + 1} kolom ${ci + 1}: "${raw}"`);
+          continue;
+        }
+        if (!perCol.has(columnId)) perCol.set(columnId, []);
+        perCol.get(columnId)!.push({ studentId, score: Math.round(n * 100) / 100 });
+        filled++;
+      }
+    }
+    if (bad.length) throw new BadRequestException(`Nilai tidak valid di ${bad.length} sel: ${bad.slice(0, 3).join('; ')}${bad.length > 3 ? ' …' : ''}`);
+    if (!filled) throw new BadRequestException('Tidak ada nilai terisi — isi kolom nilai di sheet "Nilai"');
+
+    for (const [columnId, entries] of perCol) {
+      await this.setEntries(user, columnId, entries);
+    }
+    await this.audit.log({
+      actorId: user.id, action: 'gradebook.import', entity: 'grade_book', entityId: bookId,
+      metadata: { cells: filled, columns: perCol.size },
+    });
+    return { imported: filled, columns: perCol.size, book: await this.getBook(user, bookId) };
+  }
+
+  /** Ekspor rekap kelas untuk wali kelas — sheet rekap semua mapel + satu sheet per mapel. */
+  async matrixExportXlsx(user: AuthUser, classId: string, academicYearId?: string): Promise<{ filename: string; buffer: Buffer }> {
+    const m = await this.classMatrix(user, classId, academicYearId);
+    const cls = await this.prisma.class.findUnique({ where: { id: classId }, select: { name: true } });
+    const wb = XLSX.utils.book_new();
+
+    const head = ['No', 'NIS', 'Nama', ...m.subjects.map((x) => x.name), 'Rata-rata'];
+    const body = m.rows.map((r, i) => [
+      r.absenceNo ?? i + 1, r.nis ?? '', r.name,
+      ...m.subjects.map((x) => r.per[x.bookId] ?? ''),
+      r.mean ?? '',
+    ]);
+    const ws = XLSX.utils.aoa_to_sheet([
+      [`REKAP NILAI AKHIR — ${cls?.name ?? 'Kelas'}${m.homeroomName ? ` · Wali: ${m.homeroomName}` : ''}`],
+      [],
+      head,
+      ...body,
+    ]);
+    ws['!cols'] = [{ wch: 5 }, { wch: 12 }, { wch: 30 }, ...m.subjects.map((x) => ({ wch: Math.max(10, Math.min(22, x.name.length + 2)) })), { wch: 10 }];
+    XLSX.utils.book_append_sheet(wb, ws, 'Rekap Semua Mapel');
+
+    const usedNames = new Set<string>(['rekap semua mapel']);
+    for (const subj of m.subjects) {
+      const book = await this.getBook(user, subj.bookId);
+      const h = ['No', 'NIS', 'Nama', ...book.columns.map((c) => c.name), 'Rata2', 'NR'];
+      const b = book.rows.map((r) => [
+        r.absenceNo ?? '', r.nis ?? '', r.name,
+        ...book.columns.map((c) => r.cells[c.id] ?? ''),
+        r.avg ?? '', r.nr ?? '',
+      ]);
+      const w = XLSX.utils.aoa_to_sheet([h, ...b]);
+      w['!cols'] = [{ wch: 5 }, { wch: 12 }, { wch: 30 }, ...book.columns.map((c) => ({ wch: Math.max(10, c.name.length + 2) })), { wch: 8 }, { wch: 8 }];
+      let nm = subj.name.slice(0, 28);
+      let k = 2;
+      while (usedNames.has(nm.toLowerCase())) nm = `${subj.name.slice(0, 25)}-${k++}`;
+      usedNames.add(nm.toLowerCase());
+      XLSX.utils.book_append_sheet(wb, w, nm);
+    }
+    const safe = (cls?.name ?? 'kelas').replace(/[^\w.-]+/g, '_');
+    return { filename: `rekap-nilai-${safe}.xlsx`, buffer: XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer };
+  }
+
   async classMatrix(user: AuthUser, classId: string, academicYearId?: string) {
     const year =
       academicYearId ??

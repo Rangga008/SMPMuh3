@@ -291,6 +291,21 @@ export async function downloadFile(path: string, filename: string) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
+
+/** Unggah file multipart ber-otorisasi — untuk import Excel dsb. */
+export async function uploadFile<T>(path: string, file: File): Promise<T> {
+  const tokens = getTokens();
+  const fd = new FormData();
+  fd.append('file', file);
+  const res = await fetch(`${API}${path}`, {
+    method: 'POST',
+    headers: tokens?.accessToken ? { Authorization: `Bearer ${tokens.accessToken}` } : {},
+    body: fd,
+  });
+  const body = (await res.json().catch(() => null)) as { message?: string } & T | null;
+  if (!res.ok) throw new ApiError((body as { message?: string } | null)?.message ?? 'Unggahan gagal.', res.status);
+  return body as T;
+}
 /** Preview file terproteksi di tab baru — fetch blob dengan token lalu object URL.
  *  PDF/gambar tampil langsung di viewer browser; docx/xlsx terunduh (tak ada viewer). */
 export async function previewFile(path: string) {
@@ -1205,6 +1220,12 @@ export const setColumnEntries = (columnId: string, entries: { studentId: string;
   req<BookView>(`/grade-books/columns/${columnId}/entries`, { method: 'PUT', json: { entries } });
 export const pullColumnExam = (columnId: string) =>
   req<{ pulled: number; book: BookView }>(`/grade-books/columns/${columnId}/pull`, { method: 'POST' });
+export const templateBookXlsx = (bookId: string) =>
+  downloadFile(`/grade-books/${bookId}/template`, 'template-nilai.xlsx');
+export const importBookXlsx = (bookId: string, file: File) =>
+  uploadFile<{ imported: number; columns: number; book: BookView }>(`/grade-books/${bookId}/import`, file);
+export const exportMatrixXlsx = (classId: string) =>
+  downloadFile(`/grade-books/matrix/${classId}/export`, 'rekap-nilai.xlsx');
 export const listMatrixClasses = (academicYearId?: string) =>
   req<{ academicYearId: string | null; classes: MatrixClass[] }>(
     `/grade-books/matrix/classes${academicYearId ? `?academicYearId=${academicYearId}` : ''}`,

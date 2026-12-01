@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import { Badge, Button, Field, Input, Modal, Select } from '@smpmuh3/ui';
 import { Shell } from '@/components/shell';
 import { PageTitle, Widget } from '@/components/widgets';
@@ -26,7 +26,9 @@ import {
   type ExamOption,
   type GradeColumnKind,
   type MatrixClass,
-} from '@/lib/api';
+  templateBookXlsx,
+  importBookXlsx,
+  exportMatrixXlsx,} from '@/lib/api';
 
 const KIND_LABEL: Record<GradeColumnKind, string> = {
   FORMATIF: 'Formatif',
@@ -228,8 +230,27 @@ function BookGrid({
   const [savingCell, setSavingCell] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [editCol, setEditCol] = useState<BookColumn | null>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
+
+  const onImportFile = async (file: File | null, ev: React.ChangeEvent<HTMLInputElement>) => {
+    ev.target.value = '';
+    if (!file) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const res = await importBookXlsx(book.id, file);
+      onBook(res.book);
+      setErr(null);
+      setNotice(`Import berhasil — ${res.imported} nilai masuk ke ${res.columns} kolom.`);
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : 'Import gagal — pastikan memakai template terbaru.');
+    } finally {
+      setBusy(false);
+    }
+  };
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const cellKey = (c: string, s: string) => `${c}:${s}`;
@@ -330,12 +351,27 @@ function BookGrid({
             {err}
           </div>
         )}
+        {notice && (
+          <div className="mb-3 rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-xs font-semibold text-green-700">
+            {notice}
+          </div>
+        )}
 
         {/* Toolbar */}
         {book.canEdit && (
           <div className="mb-3 flex flex-wrap items-center gap-2">
             <Button onClick={() => setAddOpen(true)}>+ Kolom Nilai</Button>
             <Button variant="secondary" onClick={() => setSettingsOpen(true)}>⚙ Rumus &amp; Bobot</Button>
+            <Button variant="secondary" disabled={busy} title="Unduh template Excel sesuai kolom nilai saat ini — isi di Excel lalu import"
+              onClick={() => void templateBookXlsx(book.id).catch(() => setErr('Gagal mengunduh template.'))}>
+              ⬇ Template
+            </Button>
+            <Button variant="secondary" disabled={busy} title="Import nilai dari template yang sudah diisi"
+              onClick={() => importInputRef.current?.click()}>
+              ⬆ Import
+            </Button>
+            <input ref={importInputRef} type="file" accept=".xlsx,.xls" className="hidden"
+              onChange={(e) => void onImportFile(e.target.files?.[0] ?? null, e)} />
             <span className="flex-1" />
             {book.submittedAt ? (
               <Button variant="secondary" disabled={busy} onClick={() => void doSubmit(false)}>
@@ -761,13 +797,20 @@ function WaliMatrix({ classes, onOpenBook }: { classes: MatrixClass[]; onOpenBoo
       title="Rekap Nilai Akhir — Wali Kelas"
       subtitle={matrix ? `Kelas ${classes.find((c) => c.id === classId)?.name} · wali: ${matrix.homeroomName ?? 'Anda'} · ${matrix.subjects.filter((s) => s.submittedAt).length}/${matrix.subjects.length} mapel sudah mengirim` : 'Pilih kelas'}
       action={
-        <Select value={classId} onChange={(e) => setClassId(e.target.value)} className="w-44">
-          {classes.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name} {c.mine ? '(kelas Anda)' : ''}
-            </option>
-          ))}
-        </Select>
+        <div className="flex items-center gap-2">
+          <Button variant="secondary" disabled={!matrix || loading}
+            title="Unduh rekap Excel — sheet rekap semua mapel + satu sheet per mapel"
+            onClick={() => void exportMatrixXlsx(classId).catch(() => setErr('Gagal mengunduh rekap.'))}>
+            ⬇ Rekap Excel
+          </Button>
+          <Select value={classId} onChange={(e) => setClassId(e.target.value)} className="w-44">
+            {classes.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name} {c.mine ? '(kelas Anda)' : ''}
+              </option>
+            ))}
+          </Select>
+        </div>
       }
     >
       {err && <p className="mb-3 rounded-xl bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">{err}</p>}

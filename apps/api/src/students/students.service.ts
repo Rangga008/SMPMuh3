@@ -92,7 +92,7 @@ export class StudentsService {
         },
       },
       orderBy: { name: 'asc' },
-      take: Math.min(q.take ?? 100, 500),
+      ...(q.take ? { take: Math.min(q.take, 2000) } : {}),
     });
   }
 

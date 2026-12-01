@@ -1,15 +1,22 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
   Get,
   Param,
+  ParseFilePipeBuilder,
   ParseUUIDPipe,
   Patch,
   Post,
   Put,
   Query,
+  Res,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import type { Response } from 'express';
 import { IsArray, IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID, Min, ValidateIf, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 import { PERMISSIONS, type AuthUser } from '@smpmuh3/types';
@@ -81,6 +88,21 @@ export class GradebookController {
     return this.gb.classMatrix(u, classId, academicYearId);
   }
 
+  /** Ekspor rekap kelas — sheet rekap semua mapel + satu sheet per mapel. */
+  @Get('matrix/:classId/export')
+  @RequirePermission(R)
+  async matrixExport(
+    @CurrentUser() u: AuthUser,
+    @Param('classId', ParseUUIDPipe) classId: string,
+    @Res() res: Response,
+    @Query('academicYearId') academicYearId?: string,
+  ) {
+    const out = await this.gb.matrixExportXlsx(u, classId, academicYearId);
+    res.setHeader('Content-Disposition', `attachment; filename="${out.filename}"`);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.send(out.buffer);
+  }
+
   @Post('ensure')
   @RequirePermission(R)
   ensure(@CurrentUser() u: AuthUser, @Body() dto: EnsureBookDto) {
@@ -103,6 +125,35 @@ export class GradebookController {
   @RequirePermission(R)
   examOptions(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
     return this.gb.examOptions(u, id);
+  }
+
+  /** Template Excel kosong sesuai kolom buku — diisi guru lalu diimport. */
+  @Get(':id/template')
+  @RequirePermission(R)
+  async template(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Res() res: Response) {
+    const out = await this.gb.templateXlsx(u, id);
+    res.setHeader('Content-Disposition', `attachment; filename="${out.filename}"`);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.send(out.buffer);
+  }
+
+  /** Import nilai dari template yang sudah diisi guru. */
+  @Post(':id/import')
+  @RequirePermission(R)
+  @UseInterceptors(FileInterceptor('file'))
+  importXlsx(
+    @CurrentUser() u: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @UploadedFile(
+      new ParseFilePipeBuilder().addMaxSizeValidator({ maxSize: 2 * 1024 * 1024 }).build({ fileIsRequired: true }),
+    )
+    file: Express.Multer.File,
+  ) {
+    const nm = file.originalname.toLowerCase();
+    if (!nm.endsWith('.xlsx') && !nm.endsWith('.xls')) {
+      throw new BadRequestException('Hanya file Excel (.xlsx/.xls) dari template');
+    }
+    return this.gb.importXlsx(u, id, file.buffer);
   }
 
   @Post(':id/columns')
