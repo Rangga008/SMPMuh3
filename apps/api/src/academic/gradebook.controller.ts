@@ -148,12 +148,13 @@ export class GradebookController {
       new ParseFilePipeBuilder().addMaxSizeValidator({ maxSize: 2 * 1024 * 1024 }).build({ fileIsRequired: true }),
     )
     file: Express.Multer.File,
+    @Query('dry') dry?: string,
   ) {
     const nm = file.originalname.toLowerCase();
     if (!nm.endsWith('.xlsx') && !nm.endsWith('.xls')) {
       throw new BadRequestException('Hanya file Excel (.xlsx/.xls) dari template');
     }
-    return this.gb.importXlsx(u, id, file.buffer);
+    return this.gb.importXlsx(u, id, file.buffer, dry === '1' || dry === 'true');
   }
 
   @Post(':id/columns')

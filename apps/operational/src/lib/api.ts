@@ -1222,8 +1222,10 @@ export const pullColumnExam = (columnId: string) =>
   req<{ pulled: number; book: BookView }>(`/grade-books/columns/${columnId}/pull`, { method: 'POST' });
 export const templateBookXlsx = (bookId: string) =>
   downloadFile(`/grade-books/${bookId}/template`, 'template-nilai.xlsx');
-export const importBookXlsx = (bookId: string, file: File) =>
-  uploadFile<{ imported: number; columns: number; book: BookView }>(`/grade-books/${bookId}/import`, file);
+export interface ImportPreviewRow { student: string; column: string; score: number }
+export const importBookXlsx = (bookId: string, file: File, dry = false) =>
+  uploadFile<{ imported: number; columns: number; students?: number; preview?: ImportPreviewRow[]; dry?: boolean; book: BookView }>(
+    `/grade-books/${bookId}/import${dry ? '?dry=1' : ''}`, file);
 export const exportMatrixXlsx = (classId: string) =>
   downloadFile(`/grade-books/matrix/${classId}/export`, 'rekap-nilai.xlsx');
 export const listMatrixClasses = (academicYearId?: string) =>

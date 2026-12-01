@@ -92,11 +92,11 @@ export default function PenilaianPage() {
         subtitle="Buku nilai per kelas × mapel — nilai harian, sumatif, ASAJ, dan kolom tambahan; nilai akhir dikirim ke wali kelas"
       />
       <div className="mb-4 flex gap-2">
-        <Button variant={tab === 'buku' ? 'primary' : 'secondary'} onClick={() => setTab('buku')}>
+        <Button variant={tab === 'buku' ? 'primary' : 'secondary'} onClick={() => { setActiveBook(null); setTab('buku'); }}>
           ✍️ Buku Nilai
         </Button>
         {matrixClasses.length > 0 && (
-          <Button variant={tab === 'wali' ? 'primary' : 'secondary'} onClick={() => setTab('wali')}>
+          <Button variant={tab === 'wali' ? 'primary' : 'secondary'} onClick={() => { setActiveBook(null); setTab('wali'); }}>
             🏠 Wali Kelas
           </Button>
         )}
@@ -232,18 +232,39 @@ function BookGrid({
   const [editCol, setEditCol] = useState<BookColumn | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
 
+  const [tplConfirm, setTplConfirm] = useState(false);
+  const [importPreview, setImportPreview] = useState<{ file: File; imported: number; columns: number; students: number; preview: { student: string; column: string; score: number }[] } | null>(null);
+
+  // Tahap 1: parse di server (dry-run) — tampilkan pratinjau sebelum benar-benar menyimpan.
   const onImportFile = async (file: File | null, ev: React.ChangeEvent<HTMLInputElement>) => {
     ev.target.value = '';
     if (!file) return;
     setBusy(true);
     setErr(null);
     try {
-      const res = await importBookXlsx(book.id, file);
-      onBook(res.book);
-      setErr(null);
-      setNotice(`Import berhasil — ${res.imported} nilai masuk ke ${res.columns} kolom.`);
+      const res = await importBookXlsx(book.id, file, true);
+      if (res.dry && res.preview) {
+        setImportPreview({ file, imported: res.imported, columns: res.columns, students: res.students ?? 0, preview: res.preview });
+      }
     } catch (e) {
-      setErr(e instanceof ApiError ? e.message : 'Import gagal — pastikan memakai template terbaru.');
+      setErr(e instanceof ApiError ? e.message : 'File tidak dapat dibaca — pastikan memakai template terbaru.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Tahap 2: konfirmasi — baru nilai disimpan.
+  const commitImport = async () => {
+    if (!importPreview) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const res = await importBookXlsx(book.id, importPreview.file);
+      onBook(res.book);
+      setNotice(`Import berhasil — ${res.imported} nilai masuk ke ${res.columns} kolom.`);
+      setImportPreview(null);
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : 'Import gagal.');
     } finally {
       setBusy(false);
     }
@@ -363,7 +384,7 @@ function BookGrid({
             <Button onClick={() => setAddOpen(true)}>+ Kolom Nilai</Button>
             <Button variant="secondary" onClick={() => setSettingsOpen(true)}>⚙ Rumus &amp; Bobot</Button>
             <Button variant="secondary" disabled={busy} title="Unduh template Excel sesuai kolom nilai saat ini — isi di Excel lalu import"
-              onClick={() => void templateBookXlsx(book.id).catch(() => setErr('Gagal mengunduh template.'))}>
+              onClick={() => setTplConfirm(true)}>
               ⬇ Template
             </Button>
             <Button variant="secondary" disabled={busy} title="Import nilai dari template yang sudah diisi"
@@ -506,6 +527,72 @@ function BookGrid({
           ASAJ/Tambahan berbobot sendiri · suku kosong tidak dihitung (prorata).
         </p>
       </Widget>
+
+      {/* Konfirmasi unduh template — jelaskan apa isi file */}
+      {tplConfirm && (
+        <Modal open onClose={() => setTplConfirm(false)} title="Unduh Template Nilai" size="md">
+          <p className="mb-3 text-xs text-sand-600">File Excel berisi:</p>
+          <ul className="mb-3 space-y-1 text-xs text-sand-700">
+            <li>• <b>{book.rows.length} baris siswa</b> kelas {book.class.name} (No, NIS, Nama sudah terisi)</li>
+            <li>• <b>{book.columns.length} kolom nilai</b> sesuai buku saat ini:</li>
+          </ul>
+          <div className="mb-4 flex flex-wrap gap-1.5">
+            {book.columns.map((c) => (
+              <span key={c.id} className="rounded-full bg-primary-50 px-2.5 py-1 text-[11px] font-bold text-primary-700">{c.name} <span className="font-normal text-primary-400">[{c.kind}]</span></span>
+            ))}
+            {!book.columns.length && <span className="text-xs text-red-600">Belum ada kolom — tambahkan dulu lewat + Kolom Nilai.</span>}
+          </div>
+          <p className="mb-4 rounded-lg bg-amber-50 px-3 py-2 text-[11px] text-amber-800">
+            Isi nilai hanya di kolom nilai — jangan mengubah/menghapus sheet tersembunyi <b>_meta</b> karena dipakai sistem untuk mencocokkan siswa &amp; kolom saat import.
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setTplConfirm(false)}>Batal</Button>
+            <Button disabled={!book.columns.length} onClick={() => { setTplConfirm(false); void templateBookXlsx(book.id).catch(() => setErr('Gagal mengunduh template.')); }}>
+              ⬇ Unduh Template
+            </Button>
+          </div>
+        </Modal>
+      )}
+
+      {/* Pratinjau import — parse dulu, konfirmasi kemudian */}
+      {importPreview && (
+        <Modal open onClose={() => setImportPreview(null)} title="Pratinjau Import Nilai" size="lg">
+          <p className="mb-3 text-xs text-sand-600">
+            <b>{importPreview.imported} nilai</b> untuk <b>{importPreview.students} siswa</b> pada{' '}
+            <b>{importPreview.columns} kolom</b> akan disimpan ke buku ini. Periksa sebelum melanjutkan —
+            sel kosong di Excel tidak mengubah nilai yang sudah ada.
+          </p>
+          <div className="max-h-72 overflow-y-auto rounded-xl border border-sand-200">
+            <table className="w-full border-collapse text-xs">
+              <thead className="sticky top-0 bg-sand-100">
+                <tr className="text-left text-[11px] uppercase tracking-wide text-sand-500">
+                  <th className="px-3 py-2">Siswa</th>
+                  <th className="px-3 py-2">Kolom</th>
+                  <th className="px-3 py-2 text-right">Nilai</th>
+                </tr>
+              </thead>
+              <tbody>
+                {importPreview.preview.slice(0, 200).map((r, i) => (
+                  <tr key={i} className="border-t border-sand-100">
+                    <td className="px-3 py-1.5 font-semibold text-sand-800">{r.student}</td>
+                    <td className="px-3 py-1.5 text-sand-600">{r.column}</td>
+                    <td className="px-3 py-1.5 text-right font-bold tabular-nums text-primary-800">{r.score}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {importPreview.preview.length > 200 && (
+              <p className="px-3 py-2 text-center text-[11px] text-sand-400">…dan {importPreview.preview.length - 200} baris lainnya</p>
+            )}
+          </div>
+          <div className="mt-4 flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setImportPreview(null)}>Batal</Button>
+            <Button disabled={busy} onClick={() => void commitImport()}>
+              {busy ? 'Menyimpan…' : `Simpan ${importPreview.imported} Nilai`}
+            </Button>
+          </div>
+        </Modal>
+      )}
 
       {dialog}
 
@@ -764,6 +851,7 @@ function WaliMatrix({ classes, onOpenBook }: { classes: MatrixClass[]; onOpenBoo
   const [matrix, setMatrix] = useState<ClassMatrix | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [expConfirm, setExpConfirm] = useState(false);
 
   useEffect(() => {
     if (!classes.length) return;
@@ -800,7 +888,7 @@ function WaliMatrix({ classes, onOpenBook }: { classes: MatrixClass[]; onOpenBoo
         <div className="flex items-center gap-2">
           <Button variant="secondary" disabled={!matrix || loading}
             title="Unduh rekap Excel — sheet rekap semua mapel + satu sheet per mapel"
-            onClick={() => void exportMatrixXlsx(classId).catch(() => setErr('Gagal mengunduh rekap.'))}>
+            onClick={() => setExpConfirm(true)}>
             ⬇ Rekap Excel
           </Button>
           <Select value={classId} onChange={(e) => setClassId(e.target.value)} className="w-44">
@@ -878,6 +966,24 @@ function WaliMatrix({ classes, onOpenBook }: { classes: MatrixClass[]; onOpenBoo
         <p className="mt-2 text-[11px] text-sand-400">
           Belum ada buku nilai untuk kelas ini — buku dibuat otomatis saat guru mapel membuka Penilaian.
         </p>
+      )}
+      {expConfirm && matrix && (
+        <Modal open onClose={() => setExpConfirm(false)} title="Unduh Rekap Nilai Kelas" size="md">
+          <p className="mb-3 text-xs text-sand-600">File Excel berisi <b>{matrix.subjects.length + 1} sheet</b>:</p>
+          <ul className="mb-4 space-y-1 text-xs text-sand-700">
+            <li>• <b>Rekap Semua Mapel</b> — NR per mapel + rata-rata untuk {matrix.rows.length} siswa</li>
+            {matrix.subjects.map((x) => (
+              <li key={x.bookId}>• <b>{x.name}</b> — detail semua kolom nilai + NR
+                {!x.submittedAt && <span className="ml-1 text-amber-600">(belum dikirim guru)</span>}</li>
+            ))}
+          </ul>
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setExpConfirm(false)}>Batal</Button>
+            <Button onClick={() => { setExpConfirm(false); void exportMatrixXlsx(classId).catch(() => setErr('Gagal mengunduh rekap.')); }}>
+              ⬇ Unduh Rekap
+            </Button>
+          </div>
+        </Modal>
       )}
     </Widget>
   );

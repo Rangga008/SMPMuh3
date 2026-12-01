@@ -42,6 +42,7 @@ export default function PayrollRunPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [payModal, setPayModal] = useState(false);
+  const [expFmt, setExpFmt] = useState<'xlsx' | 'pdf' | null>(null);
   const [editModal, setEditModal] = useState(false);
   const [slipId, setSlipId] = useState<string | null>(null);
   const [principal, setPrincipal] = useState('');
@@ -103,10 +104,10 @@ export default function PayrollRunPage() {
           <div className="flex flex-wrap items-center gap-2">
             {run ? (
               <>
-                <Button size="sm" variant="outline" onClick={() => void downloadFile(`/admin/payroll/runs/${run.id}/export?format=xlsx`, 'rekap-payroll.xlsx').catch(() => setError('Gagal mengunduh Excel.'))}>
+                <Button size="sm" variant="outline" onClick={() => setExpFmt('xlsx')}>
                   ⬇ Excel
                 </Button>
-                <Button size="sm" variant="outline" onClick={() => void downloadFile(`/admin/payroll/runs/${run.id}/export?format=pdf`, 'rekap-payroll.pdf').catch(() => setError('Gagal mengunduh PDF.'))}>
+                <Button size="sm" variant="outline" onClick={() => setExpFmt('pdf')}>
                   ⬇ PDF
                 </Button>
               </>
@@ -237,6 +238,43 @@ export default function PayrollRunPage() {
       {/* Modal bayar */}
       {/* Edit run DRAFT — bulan, rentang tanggal absen, minggu, catatan.
           Item dihitung ulang otomatis setelah simpan. */}
+      <Modal open={!!expFmt && !!run} onClose={() => setExpFmt(null)} title={expFmt === 'pdf' ? 'Unduh Rekap PDF' : 'Unduh Rekap Excel'} size="md">
+        {run ? (
+          <>
+            <p className="mb-3 text-xs text-sand-600">
+              {expFmt === 'pdf'
+                ? 'Dokumen rekap gaya bendahara — total per uraian untuk seluruh pegawai:'
+                : `Workbook 5 sheet untuk ${run.items?.length ?? 0} pegawai:`}
+            </p>
+            {expFmt === 'pdf' ? (
+              <ul className="mb-4 space-y-1 text-xs text-sand-700">
+                <li>• <b>Penerimaan</b> — gaji pokok+transport per tipe pegawai (Honor Guru/TU/…) + total per tipe honor</li>
+                <li>• <b>Potongan</b> — total per tipe potongan + pinjaman + pensiun</li>
+                <li>• <b>Honor yang dibayarkan</b> — total bersih {rupiah(totalNet)}</li>
+              </ul>
+            ) : (
+              <ul className="mb-4 space-y-1 text-xs text-sand-700">
+                <li>• <b>Rekap Total</b> — ringkasan gaya bendahara</li>
+                <li>• <b>Gaji Pokok</b> — per pegawai + transport</li>
+                <li>• <b>Honor &amp; Tunjangan</b> — matriks per tipe honor</li>
+                <li>• <b>Potongan</b> — matriks per tipe potongan</li>
+                <li>• <b>Rekap Akhir</b> — kotor/potongan/terima per pegawai</li>
+              </ul>
+            )}
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setExpFmt(null)}>Batal</Button>
+              <Button onClick={() => {
+                const f = expFmt;
+                setExpFmt(null);
+                void downloadFile(`/admin/payroll/runs/${run.id}/export?format=${f}`, `rekap-payroll.${f}`).catch(() => setError('Gagal mengunduh file.'));
+              }}>
+                ⬇ Unduh {expFmt === 'pdf' ? 'PDF' : 'Excel'}
+              </Button>
+            </div>
+          </>
+        ) : null}
+      </Modal>
+
       <Modal open={editModal && !!run} onClose={() => setEditModal(false)} title="Edit Run Penggajian">
         {run ? (
           <form

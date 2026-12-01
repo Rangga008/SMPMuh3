@@ -535,7 +535,7 @@ export class GradebookService {
 
   /** Import nilai dari template yang sudah diisi — per kolom memakai logika setEntries
    *  yang sama. Sel kosong tidak mengubah nilai yang sudah ada. */
-  async importXlsx(user: AuthUser, bookId: string, buffer: Buffer) {
+  async importXlsx(user: AuthUser, bookId: string, buffer: Buffer, dry = false) {
     const book = await this.getBook(user, bookId);
     if (!book.canEdit) throw new ForbiddenException('Hanya pengampu mapel ini yang dapat mengimpor nilai');
     if (book.submittedAt) throw new BadRequestException('Nilai sudah dikirim ke wali kelas — tarik kembali dulu bila perlu mengubah');
@@ -584,6 +584,19 @@ export class GradebookService {
     }
     if (bad.length) throw new BadRequestException(`Nilai tidak valid di ${bad.length} sel: ${bad.slice(0, 3).join('; ')}${bad.length > 3 ? ' …' : ''}`);
     if (!filled) throw new BadRequestException('Tidak ada nilai terisi — isi kolom nilai di sheet "Nilai"');
+
+    if (dry) {
+      // Pratinjau tanpa menyimpan — baris per siswa per kolom untuk modal konfirmasi.
+      const nameOf = new Map(book.rows.map((r) => [r.studentId, r.name] as const));
+      const colOf = new Map(book.columns.map((c) => [c.id, c.name] as const));
+      const preview: { student: string; column: string; score: number }[] = [];
+      for (const [columnId, entries] of perCol) {
+        for (const e of entries) {
+          preview.push({ student: nameOf.get(e.studentId) ?? e.studentId, column: colOf.get(columnId) ?? columnId, score: e.score ?? 0 });
+        }
+      }
+      return { dry: true, imported: filled, columns: perCol.size, students: new Set(preview.map((x) => x.student)).size, preview };
+    }
 
     for (const [columnId, entries] of perCol) {
       await this.setEntries(user, columnId, entries);
