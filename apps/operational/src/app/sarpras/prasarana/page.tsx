@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useExportModal } from '@/components/export-modal';
 import { Badge, Button, Field, Input, Modal, Select } from '@smpmuh3/ui';
 import { Shell } from '@/components/shell';
 import { useConfirm } from '@/components/confirm-dialog';
@@ -142,6 +143,7 @@ export default function PrasaranaPage() {
   const [showAdd, setShowAdd] = useState(false);
   const [edit, setEdit] = useState<Prasarana | null>(null);
   const [manage, setManage] = useState(false);
+  const { openExport, exportModal } = useExportModal();
   useEffect(() => { me().then((u) => setManage(u.permissions.includes(PERMISSIONS.SARPRAS_MANAGE))).catch(() => undefined); }, []);
 
   const load = useCallback(() => {
@@ -186,7 +188,15 @@ export default function PrasaranaPage() {
           <Input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Nama ruang / keterangan…" />
         </label>
         <div className="flex gap-2">
-          <Button variant="outline" onClick={() => { window.location.href = prasaranaXlsxUrl; }}>⬇ Excel</Button>
+          <Button variant="outline" onClick={() => openExport({
+            title: 'Unduh Data Prasarana (Excel)',
+            description: 'Daftar seluruh ruang/prasarana sekolah.',
+            items: [
+              <span key="a">Kolom: nama ruang, ukuran, luas, kepemilikan, keterangan</span>,
+              <span key="b">Seluruh data — bukan hanya yang tampil di halaman ini</span>,
+            ],
+            onConfirm: () => { window.location.href = prasaranaXlsxUrl; },
+          })}>⬇ Excel</Button>
           {manage ? <Button onClick={() => setShowAdd(true)}>+ Tambah Ruang</Button> : null}
         </div>
       </div>
@@ -230,6 +240,7 @@ export default function PrasaranaPage() {
         <PrasaranaForm item={edit} onSaved={() => { setEdit(null); load(); }} onClose={() => setEdit(null)} />
       ) : null}
           {dialog}
-    </Shell>
+          {exportModal}
+</Shell>
   );
 }

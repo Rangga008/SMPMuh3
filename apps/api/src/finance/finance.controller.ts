@@ -9,8 +9,7 @@ import {
   Patch,
   Post,
   Put,
-  Query,
-} from '@nestjs/common';
+  Query, Res } from '@nestjs/common';
 import { PERMISSIONS, type AuthUser } from '@smpmuh3/types';
 import { CurrentUser } from '../identity/decorators/current-user.decorator';
 import { RequirePermission } from '../identity/decorators/require-permission.decorator';
@@ -32,6 +31,7 @@ import {
   UpsertFinanceBudgetDto,
 } from './dto/finance.dto';
 import { FinanceService } from './finance.service';
+import type { Response } from 'express';
 
 @Controller({ path: 'admin/finance', version: '1' })
 export class FinanceController {
@@ -520,6 +520,33 @@ export class FinanceController {
       studentId: studentId || undefined,
       search: search || undefined,
     });
+  }
+
+  /** Ekspor laporan pemasukan/tabungan siswa ke Excel. */
+  @Get('reports/student-report/export')
+  @RequirePermission(PERMISSIONS.FINANCE_READ)
+  async exportStudentReport(
+    @Res() res: Response,
+    @Query('type') type = 'income',
+    @Query('from') from = '',
+    @Query('to') to = '',
+    @Query('academicYearId') academicYearId?: string,
+    @Query('classId') classId?: string,
+    @Query('studentId') studentId?: string,
+    @Query('search') search?: string,
+  ) {
+    if (!from || !to) throw new BadRequestException('Parameter from & to (YYYY-MM) wajib.');
+    if (type !== 'income' && type !== 'savings') throw new BadRequestException('type harus income atau savings.');
+    const out = await this.finance.exportStudentReport(type, {
+      from, to,
+      academicYearId: academicYearId || undefined,
+      classId: classId || undefined,
+      studentId: studentId || undefined,
+      search: search || undefined,
+    });
+    res.setHeader('Content-Disposition', `attachment; filename="${out.filename}"`);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.send(out.buffer);
   }
 
   /** Laporan tabungan — detail per tanggal + agregat per bulan. */

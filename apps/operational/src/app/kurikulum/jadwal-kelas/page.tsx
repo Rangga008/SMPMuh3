@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { useExportModal } from '@/components/export-modal';
 import { Badge, Button, Field, Input, Modal, Select } from '@smpmuh3/ui';
 import { Shell } from '@/components/shell';
 import { PageTitle, Widget } from '@/components/widgets';
@@ -37,6 +38,7 @@ export default function JadwalKelasPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const { openExport, exportModal } = useExportModal();
   const canManage = usePermission(PERMISSIONS.ACADEMIC_MANAGE);
 
   useEffect(() => {
@@ -95,7 +97,16 @@ export default function JadwalKelasPage() {
             <Button
               variant="outline" size="sm"
               title="Semua kelas dalam satu file — format cetak: Senin–Kamis kiri, Jumat–Sabtu kanan + daftar guru"
-              onClick={() => yearId && downloadTimetableXlsx(yearId)}
+              onClick={() => yearId && openExport({
+              title: 'Export Jadwal Excel (Semua Kelas)',
+              description: 'Jadwal mingguan seluruh kelas dalam satu file — format cetak.',
+              items: [
+                <span key="a">Satu lembar per kelas: Senin–Kamis di kiri, Jumat–Sabtu di kanan</span>,
+                <span key="b">Termasuk daftar guru pengampu dan blok rutin (Ishoma, Pembiasaan, Upacara)</span>,
+                <span key="b2">Berdasarkan jadwal tahun ajaran aktif saat ini</span>,
+              ],
+              onConfirm: () => downloadTimetableXlsx(yearId),
+            })}
             >
               Export Excel (Semua Kelas)
             </Button>
@@ -216,6 +227,7 @@ export default function JadwalKelasPage() {
           </div>
         </form>
       </Modal>
-    </Shell>
+          {exportModal}
+</Shell>
   );
 }

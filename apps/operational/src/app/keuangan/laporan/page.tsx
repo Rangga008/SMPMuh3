@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useExportModal } from '@/components/export-modal';
 import Link from 'next/link';
 import { Button, Field, Select } from '@smpmuh3/ui';
 import { Shell } from '@/components/shell';
@@ -80,6 +81,7 @@ export default function LaporanPage() {
   const [allowed, setAllowed] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const { openExport, exportModal } = useExportModal();
   const printRef = useRef<HTMLDivElement>(null);
 
   // Data pendukung
@@ -471,7 +473,15 @@ export default function LaporanPage() {
             </Select>
           </Field>
           <span className="ml-auto flex gap-2">
-            <Button variant="outline" disabled={!report} onClick={exportCsv}>Excel</Button>
+            <Button variant="outline" disabled={!report} onClick={() => openExport({
+              title: 'Unduh Laporan Keuangan (CSV/Excel)',
+              description: `Tab "${tabLabel}" rentang ${from || 'awal'} s.d. ${to || 'akhir'} — sesuai tabel di layar.`,
+              items: [
+                <span key="a">Isi file mengikuti tab aktif: {tabLabel}</span>,
+                <span key="b">Termasuk baris TOTAL pemasukan, pengeluaran, dan selisih</span>,
+              ],
+              onConfirm: exportCsv,
+            })}>Excel</Button>
             <Button variant="outline" disabled={!report} onClick={() => printEl(printRef.current, `Laporan — ${tabLabel}`)}>PDF</Button>
           </span>
         </div>
@@ -1036,6 +1046,7 @@ export default function LaporanPage() {
           )}
         </>
       )}
-    </Shell>
+          {exportModal}
+</Shell>
   );
 }

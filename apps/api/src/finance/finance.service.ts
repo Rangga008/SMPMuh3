@@ -1,3 +1,4 @@
+import * as XLSX from 'xlsx';
 import {
   BadRequestException,
   ConflictException,
@@ -2595,4 +2596,85 @@ export class FinanceService {
       months: [...r.months.entries()].map(([month, v]) => ({ month, ...v })),
     }));
   }
+
+  /** Ekspor laporan siswa ke Excel — type 'income' (pemasukan per siswa per tipe×bulan)
+   *  atau 'savings' (tabungan per tanggal/bulan). Sheet tambahan berisi total per kolom. */
+  async exportStudentReport(
+    type: 'income' | 'savings',
+    f: { from: string; to: string; classId?: string | undefined; studentId?: string | undefined; search?: string | undefined; academicYearId?: string | undefined },
+  ): Promise<{ filename: string; buffer: Buffer }> {
+    const wb = XLSX.utils.book_new();
+    const fmt = '#,##0';
+    const KIND_LABEL: Record<string, string> = {
+      spp: 'SPP', dsp: 'DSP', dsp_dp: 'DSP (DP)', seragam: 'Seragam', kat: 'KAT',
+      daftar_ulang: 'Daftar Ulang', registration_fee: 'Pendaftaran', installment: 'Cicilan',
+      pendaftaran: 'Pendaftaran', tabungan: 'Tabungan', other: 'Lainnya',
+    };
+
+    if (type === 'income') {
+      const rep = await this.incomeByStudent(f);
+      // Sheet 1: total per siswa (ringkas)
+      const head = ['No', 'Nama', 'NISN', 'Kelas', ...rep.kinds.map((k) => KIND_LABEL[k] ?? k), 'Total'];
+      const rows = rep.rows.map((r, i) => {
+        const perKind = rep.kinds.map((k) => rep.months.reduce((acc, m) => acc + (r.months[m]?.[k] ?? 0), 0));
+        return [i + 1, r.student.name, r.student.nisn ?? '', r.className ?? '', ...perKind, r.total];
+      });
+      const totals = rep.kinds.map((k) => rep.rows.reduce((acc, r) => acc + rep.months.reduce((a2, m) => a2 + (r.months[m]?.[k] ?? 0), 0), 0));
+      rows.push(['', 'TOTAL', '', '', ...totals, rep.rows.reduce((acc, r) => acc + r.total, 0)]);
+      const ws = XLSX.utils.aoa_to_sheet([[`PEMASUKAN PER SISWA — ${f.from} s.d. ${f.to}`], [], head, ...rows]);
+      ws['!cols'] = [{ wch: 5 }, { wch: 30 }, { wch: 12 }, { wch: 10 }, ...rep.kinds.map((k) => ({ wch: Math.max(12, (KIND_LABEL[k] ?? k).length + 2) })), { wch: 15 }];
+      XLSX.utils.book_append_sheet(wb, ws, 'Total per Siswa');
+
+      // Sheet per bulan: siswa × tipe
+      for (const m of rep.months) {
+        const h2 = ['No', 'Nama', 'Kelas', ...rep.kinds.map((k) => KIND_LABEL[k] ?? k), 'Total'];
+        const body = rep.rows.map((r, i) => {
+          const perKind = rep.kinds.map((k) => r.months[m]?.[k] ?? 0);
+          return [i + 1, r.student.name, r.className ?? '', ...perKind, perKind.reduce((a, b) => a + b, 0)];
+        });
+        const tot = rep.kinds.map((k) => rep.rows.reduce((acc, r) => acc + (r.months[m]?.[k] ?? 0), 0));
+        body.push(['', 'TOTAL', '', ...tot, tot.reduce((a, b) => a + b, 0)]);
+        const w2 = XLSX.utils.aoa_to_sheet([h2, ...body]);
+        w2['!cols'] = [{ wch: 5 }, { wch: 30 }, { wch: 10 }, ...rep.kinds.map(() => ({ wch: 12 })), { wch: 14 }];
+        XLSX.utils.book_append_sheet(wb, w2, `Bulan ${m}`.slice(0, 31));
+      }
+    } else {
+      const rep = await this.savingsReport(f);
+      // Sheet 1: agregat per siswa per bulan
+      const months = [...new Set(rep.flatMap((r) => r.months.map((x) => x.month)))].sort();
+      const head = ['No', 'Nama', 'NISN', ...months.flatMap((m) => [`${m} Masuk`, `${m} Keluar`]), 'Total Masuk', 'Total Keluar', 'Selisih'];
+      const rows = rep.map((r, i) => {
+        const mo = Object.fromEntries(r.months.map((x) => [x.month, x]));
+        const tin = r.months.reduce((acc, x) => acc + x.in, 0);
+        const tout = r.months.reduce((acc, x) => acc + x.out, 0);
+        return [
+          i + 1, r.student.name, (r.student as { nisn?: string }).nisn ?? '',
+          ...months.flatMap((m) => [mo[m]?.in ?? 0, mo[m]?.out ?? 0]),
+          tin, tout, tin - tout,
+        ];
+      });
+      const ws = XLSX.utils.aoa_to_sheet([[`TABUNGAN SISWA — ${f.from} s.d. ${f.to}`], [], head, ...rows]);
+      ws['!cols'] = [{ wch: 5 }, { wch: 30 }, { wch: 12 }, ...months.flatMap(() => [{ wch: 13 }, { wch: 13 }]), { wch: 14 }, { wch: 14 }, { wch: 14 }];
+      XLSX.utils.book_append_sheet(wb, ws, 'Rekap per Bulan');
+
+      // Sheet 2: detail per tanggal
+      const h2 = ['No', 'Tanggal', 'Nama', 'Masuk', 'Keluar'];
+      const detail: (string | number)[][] = [];
+      let n = 0;
+      for (const r of rep) {
+        for (const d of r.days) {
+          detail.push([++n, d.date, r.student.name, d.in, d.out]);
+        }
+      }
+      const w2 = XLSX.utils.aoa_to_sheet([h2, ...detail]);
+      w2['!cols'] = [{ wch: 5 }, { wch: 12 }, { wch: 30 }, { wch: 13 }, { wch: 13 }];
+      XLSX.utils.book_append_sheet(wb, w2, 'Detail per Tanggal');
+    }
+    void fmt;
+    return {
+      filename: `laporan-${type === 'income' ? 'pemasukan' : 'tabungan'}-${f.from}_${f.to}.xlsx`,
+      buffer: XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer,
+    };
+  }
+
 }

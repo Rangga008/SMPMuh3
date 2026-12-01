@@ -6,12 +6,14 @@ import { Shell } from '@/components/shell';
 import { DataTable } from '@/components/data-table';
 import { PageTitle, Widget } from '@/components/widgets';
 import {
+  downloadFile,
   incomeByStudent,
   listClasses,
   savingsReport,
   type ClassView,
   type IncomeStudentRow,
 } from '@/lib/api';
+import { useExportModal } from '@/components/export-modal';
 
 const rp = (n: number) => (n ? `Rp${n.toLocaleString('id-ID')}` : '—');
 const KIND_LABEL: Record<string, string> = {
@@ -36,6 +38,32 @@ export default function LaporanSiswaPage() {
   const [savings, setSavings] = useState<Awaited<ReturnType<typeof savingsReport>> | null>(null);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
+  const { openExport, exportModal } = useExportModal();
+
+  const doExport = () => {
+    const p = new URLSearchParams({ type: tab === 'pemasukan' ? 'income' : 'savings', from, to });
+    if (classId) p.set('classId', classId);
+    if (search && tab === 'pemasukan') p.set('search', search);
+    const isIncome = tab === 'pemasukan';
+    const nRows = isIncome ? (income?.rows.length ?? 0) : (savings?.length ?? 0);
+    const cls = classId ? (classes.find((c) => c.id === classId)?.name ?? '') : 'semua kelas';
+    openExport({
+      title: isIncome ? 'Unduh Laporan Pemasukan' : 'Unduh Laporan Tabungan',
+      description: `Rentang ${from} s.d. ${to} · ${cls} — sesuai filter yang sedang aktif.`,
+      items: isIncome
+        ? [
+            <b key="a">Sheet "Total per Siswa" — pemasukan per tipe tagihan (SPP/DSP/dst) + total, lengkap baris TOTAL</b>,
+            <span key="b">Satu sheet per bulan dalam rentang — rincian siswa × tipe per bulan</span>,
+            <span key="c">{nRows} siswa dalam filter saat ini</span>,
+          ]
+        : [
+            <b key="a">Sheet "Rekap per Bulan" — setor/tarik per siswa per bulan + selisih</b>,
+            <span key="b">Sheet "Detail per Tanggal" — setiap transaksi nabung/tarik</span>,
+            <span key="c">{nRows} siswa dalam filter saat ini</span>,
+          ],
+      onConfirm: () => downloadFile(`/admin/finance/reports/student-report/export?${p}`, 'laporan.xlsx'),
+    });
+  };
   const [savMode, setSavMode] = useState<'days' | 'months'>('months');
 
   useEffect(() => { listClasses().then(setClasses).catch(() => undefined); }, []);
@@ -61,7 +89,10 @@ export default function LaporanSiswaPage() {
         {([['pemasukan', 'Pemasukan per Siswa'], ['tabungan', 'Tabungan']] as const).map(([id, l]) => (
           <Button key={id} variant={tab === id ? 'primary' : 'secondary'} onClick={() => setTab(id)}>{l}</Button>
         ))}
+        <span className="flex-1" />
+        <Button variant="secondary" disabled={loading} onClick={doExport}>⬇ Export Excel</Button>
       </div>
+      {exportModal}
       <Widget title="Filter">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <Field label="Dari bulan"><Input type="month" value={from} onChange={(e) => setFrom(e.target.value)} /></Field>

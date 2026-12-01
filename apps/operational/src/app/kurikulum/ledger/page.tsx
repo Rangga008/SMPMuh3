@@ -12,6 +12,7 @@ import {
   type ExamView,
 } from '@/lib/api-ops';
 import { printHtml } from '@/lib/print';
+import { useExportModal } from '@/components/export-modal';
 import { listAcademicYears, listClasses, type AcademicYear, type ClassView } from '@/lib/api';
 
 type Tab = 'ledger' | 'ujian' | 'stats' | 'absen';
@@ -34,6 +35,7 @@ export default function LedgerPage() {
   const [to, setTo] = useState(new Date().toISOString().slice(0, 10));
   const [error, setError] = useState<string | null>(null);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
+  const { openExport, exportModal } = useExportModal();
 
   useEffect(() => {
     listAcademicYears().then((ys) => {
@@ -81,7 +83,15 @@ export default function LedgerPage() {
   const exportActions = {
     ledger: ledger ? (
       <div className="flex gap-2">
-        <Button size="sm" variant="outline" onClick={() => downloadLedgerXlsx(classId, yearId)}>⬇ Excel</Button>
+        <Button size="sm" variant="outline" onClick={() => openExport({
+          title: 'Unduh Ledger Nilai (Excel)',
+          description: `Daftar nilai seluruh siswa kelas ${ledger?.class.name ?? ''}.`,
+          items: [
+            <span key="a">Matriks siswa × mata pelajaran — satu baris per siswa, kolom NIS, nama, dan nilai akhir tiap mapel</span>,
+            <span key="b"><b>{ledger?.students.length ?? 0} siswa</b> × <b>{ledger?.subjects.length ?? 0} mapel</b> — sesuai data di layar</span>,
+          ],
+          onConfirm: () => downloadLedgerXlsx(classId, yearId),
+        })}>⬇ Excel</Button>
         <Button size="sm" variant="outline" onClick={() => printHtml(`Ledger ${ledger.class.name}`,
           kop(`DAFTAR NILAI — ${ledger.class.name}`, `Tahun ajaran ${years.find((y) => y.id === yearId)?.name ?? ''}`) +
           tbl(['No', 'NIS', 'Siswa', ...ledger.subjects.map((s) => s.code)],
@@ -92,7 +102,15 @@ export default function LedgerPage() {
     ) : undefined,
     ujian: examId && ujian ? (
       <div className="flex gap-2">
-        <Button size="sm" variant="outline" onClick={() => exportExamResults(examId, classId || undefined)}>⬇ Excel</Button>
+        <Button size="sm" variant="outline" onClick={() => openExport({
+          title: 'Unduh Hasil Ujian (Excel)',
+          description: `Rekap nilai ujian "${ujian?.exam.title ?? ''}".`,
+          items: [
+            <span key="a">Per kelas: NIS, nama, status pengerjaan, skor mentah, nilai akhir</span>,
+            <span key="b">Skor maksimal {ujian?.exam.maxScore ?? 0} — {classId ? 'hanya kelas terpilih' : 'semua kelas peserta'}</span>,
+          ],
+          onConfirm: () => exportExamResults(examId, classId || undefined),
+        })}>⬇ Excel</Button>
         <Button size="sm" variant="outline" onClick={() => printHtml(`Nilai ${ujian.exam.title}`,
           kop(`NILAI UJIAN — ${ujian.exam.title}`, `Skor maksimal ${ujian.exam.maxScore}`) +
           ujian.classes.map((c) => `<p style="font-size:11px;font-weight:bold;margin:10px 0 4px">Kelas ${esc(c.className)}</p>` +
@@ -105,7 +123,15 @@ export default function LedgerPage() {
     ) : undefined,
     stats: classId && stats.length ? (
       <div className="flex gap-2">
-        <Button size="sm" variant="outline" onClick={() => downloadStatsXlsx(classId, yearId)}>⬇ Excel</Button>
+        <Button size="sm" variant="outline" onClick={() => openExport({
+          title: 'Unduh Statistik Mapel (Excel)',
+          description: `Statistik penilaian kelas ${ledger?.class.name ?? ''}.`,
+          items: [
+            <span key="a">Per mata pelajaran: jumlah penilaian, rata-rata, nilai minimum &amp; maksimum</span>,
+            <span key="b">{stats.length} mapel — sesuai tabel di layar</span>,
+          ],
+          onConfirm: () => downloadStatsXlsx(classId, yearId),
+        })}>⬇ Excel</Button>
         <Button size="sm" variant="outline" onClick={() => printHtml('Statistik Mapel',
           kop(`STATISTIK MAPEL — ${ledger?.class.name ?? ''}`, `Tahun ajaran ${years.find((y) => y.id === yearId)?.name ?? ''}`) +
           tbl(['Kode', 'Mata Pelajaran', 'Penilaian', 'Rata-rata', 'Min', 'Max'],
@@ -115,7 +141,15 @@ export default function LedgerPage() {
     ) : undefined,
     absen: classId && recap ? (
       <div className="flex gap-2">
-        <Button size="sm" variant="outline" onClick={() => downloadRecapXlsx(classId, from, to)}>⬇ Excel</Button>
+        <Button size="sm" variant="outline" onClick={() => openExport({
+          title: 'Unduh Rekap Absen (Excel)',
+          description: `Rekapitulasi kehadiran kelas ${recap?.class.name ?? ''} rentang ${from} s.d. ${to}.`,
+          items: [
+            <span key="a">Per siswa: total hadir, sakit, izin, alpa + persentase kehadiran</span>,
+            <span key="b">{recap?.daysTaken ?? 0} hari tercatat dalam rentang ini</span>,
+          ],
+          onConfirm: () => downloadRecapXlsx(classId, from, to),
+        })}>⬇ Excel</Button>
         <Button size="sm" variant="outline" onClick={() => printHtml(`Rekap Absen ${recap.class.name}`,
           kop(`REKAP ABSEN — ${recap.class.name}`, `${recap.daysTaken} hari · ${from} s.d. ${to}`) +
           tbl(['No', 'NIS', 'Siswa', 'H', 'S', 'I', 'A', '% Hadir'],
@@ -187,7 +221,15 @@ export default function LedgerPage() {
           variant="outline"
           title="Workbook: leger siswa + rekap perkelas + data serap, semua rombel"
           disabled={!yearId}
-          onClick={() => downloadDayaSerapXlsx(yearId, grade || undefined).catch(() => setError('Gagal mengunduh rekap daya serap.'))}
+          onClick={() => openExport({
+          title: 'Unduh Rekap Daya Serap (Excel)',
+          description: 'Analisis daya serap per mapel lintas kelas.',
+          items: [
+            <span key="a">Per mata pelajaran per kelas: rata-rata nilai, ketuntasan, distribusi</span>,
+            <span key="b">Cakupan: {grade ? `jenjang kelas ${grade}` : 'semua jenjang'} tahun ajaran aktif</span>,
+          ],
+          onConfirm: () => downloadDayaSerapXlsx(yearId, grade || undefined).catch(() => setError('Gagal mengunduh rekap daya serap.')),
+        })}
         >⬇ Daya Serap</Button>
       </div>
 
@@ -305,6 +347,7 @@ export default function LedgerPage() {
           </DataTable>
         </Widget>
       )}
-    </Shell>
+          {exportModal}
+</Shell>
   );
 }

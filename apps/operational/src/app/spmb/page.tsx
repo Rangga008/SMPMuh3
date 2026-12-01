@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { useExportModal } from '@/components/export-modal';
 import {
   REGISTRATION_STATUS_LABELS,
   REGISTRATION_STATUSES,
@@ -71,6 +72,7 @@ function SpmbList() {
   const [bulkNote, setBulkNote] = useState('');
   const [busy, setBusy] = useState(false);
   const { confirm, dialog } = useConfirm();
+  const { openExport, exportModal } = useExportModal();
   const fileRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(
@@ -221,10 +223,20 @@ function SpmbList() {
               variant="outline"
               size="sm"
               onClick={() =>
-                void exportRegistrationsXlsx({
-                  ...(yearId ? { academicYearId: yearId } : {}),
-                  ...(waveId ? { waveId } : {}),
-                }).catch(() => setError('Export Excel gagal.'))
+                openExport({
+                  title: 'Export Excel Pendaftar',
+                  description: 'Daftar pendaftar sesuai filter tahun ajaran/gelombang yang sedang dipilih.',
+                  items: [
+                    <span key="a"><b>{rows.length} pendaftar</b> dalam tampilan saat ini — satu baris per pendaftar</span>,
+                    <span key="b">Kolom: no. pendaftaran, nama, TTL, jenis kelamin, asal sekolah, orang tua/wali, kontak, status, gelombang</span>,
+                    <span key="c">Filter aktif: {yearId ? `tahun ${years.find((y) => y.id === yearId)?.name ?? ''}` : 'semua tahun'}{waveId ? ` · gelombang ${waves.find((w) => w.id === waveId)?.name ?? ''}` : ''}{status ? ` · status ${status}` : ''}</span>,
+                  ],
+                  onConfirm: () =>
+                    exportRegistrationsXlsx({
+                      ...(yearId ? { academicYearId: yearId } : {}),
+                      ...(waveId ? { waveId } : {}),
+                    }).catch(() => setError('Export Excel gagal.')),
+                })
               }
             >
               Export Excel
@@ -236,9 +248,18 @@ function SpmbList() {
               title={waveId ? 'Unduh ZIP berkas siswa diterima gelombang ini' : 'Pilih gelombang dulu'}
               onClick={() =>
                 waveId &&
-                void exportDocumentsZip(waveId).catch(() =>
-                  setError('Export berkas gagal.'),
-                )
+                openExport({
+                  title: 'Export Berkas Dokumen (ZIP)',
+                  description: `Arsip ZIP seluruh dokumen pendaftar pada gelombang "${waves.find((w) => w.id === waveId)?.name ?? ''}".`,
+                  items: [
+                    <span key="a">Satu folder per pendaftar berisi berkas yang diunggah (akte, KK, ijazah, foto, dst)</span>,
+                    <span key="b">Nama file/ folder memakai nomor pendaftaran + nama siswa</span>,
+                    <span key="c">Ukuran bisa besar bila berkas banyak — pengunduhan mungkin memakan waktu</span>,
+                  ],
+                  confirmLabel: '⬇ Unduh ZIP',
+                  onConfirm: () =>
+                    exportDocumentsZip(waveId).catch(() => setError('Export berkas gagal.')),
+                })
               }
             >
               Export Berkas (ZIP)
@@ -488,6 +509,7 @@ function SpmbList() {
           </tr>
         ))}
       </DataTable>
+      {exportModal}
       {/* Pratinjau import — data belum ditulis sampai dikonfirmasi. */}
       <Modal
         open={importPreview !== null}
