@@ -575,22 +575,6 @@ export function ExamPanel({ id, embedded = false }: { id: string; embedded?: boo
           </div>
         ) : null}
       </Modal>
-      {dialog}
-    </>
-  );
-
-  if (embedded) return body;
-  return (
-    <>
-    <Shell>
-      <PageTitle
-        title={exam?.title ?? 'Ujian'}
-        subtitle={exam ? `${exam.subject?.name ?? exam.assessment.subject?.name ?? '—'}${exam.gradeLevel ? ` · Kelas ${exam.gradeLevel}` : ''} · ${exam.assessment.name}` : ''}
-        actions={<Link href="/kurikulum/asesmen" className="text-sm font-bold text-primary-700 hover:underline">← Semua Asesmen</Link>}
-      />
-      {body}
-    </Shell>
-
       {/* Modal detail jawaban per butir satu siswa. */}
       <Modal open={ansDetail !== null} onClose={() => setAnsDetail(null)}
         title={ansDetail ? `Jawaban — ${ansDetail.name}` : ''} size="lg">
@@ -669,7 +653,21 @@ export function ExamPanel({ id, embedded = false }: { id: string; embedded?: boo
           </div>
         </div>
       </Modal>
+      {dialog}
     </>
+  );
+
+  if (embedded) return body;
+  return (
+    <Shell>
+      <PageTitle
+        title={exam?.title ?? 'Ujian'}
+        subtitle={exam ? `${exam.subject?.name ?? exam.assessment.subject?.name ?? '—'}${exam.gradeLevel ? ` · Kelas ${exam.gradeLevel}` : ''} · ${exam.assessment.name}` : ''}
+        actions={<Link href="/kurikulum/asesmen" className="text-sm font-bold text-primary-700 hover:underline">← Semua Asesmen</Link>}
+      />
+      {body}
+    </Shell>
+
 
   );
 }
