@@ -73,6 +73,7 @@ export default function CbtRunnerPage() {
   const [cur, setCur] = useState(0);
   const [left, setLeft] = useState(0);
   const [saving, setSaving] = useState<'idle' | 'saving' | 'ok' | 'err'>('idle');
+  const [saveFatal, setSaveFatal] = useState<string | null>(null);
   const [confirmSubmit, setConfirmSubmit] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -180,7 +181,7 @@ export default function CbtRunnerPage() {
             return;
           }
           queueRef.current.delete(qid);
-          if (!queueRef.current.size) setSaving('ok');
+          if (!queueRef.current.size) { setSaving('ok'); setSaveFatal(null); }
         })
         .catch((err: unknown) => {
           e.busy = false;
@@ -195,8 +196,16 @@ export default function CbtRunnerPage() {
           }
           e.tries += 1;
           setSaving('err');
+          if (err instanceof ApiError && err.status === 400) {
+            // Paket soal di server berubah (mis. soal diedit ulang) — jawaban butir
+            // ini TIDAK AKAN pernah tersimpan. Wajib mencolok, jangan senyap.
+            setSaveFatal('Jawaban gagal tersimpan di server (' + (err instanceof Error ? err.message : 'soal tidak dikenal') + '). Jangan lanjutkan diam-diam — hubungi pengawas SEKARANG.');
+            return;
+          }
           if (e.tries < 6) {
             setTimeout(() => pumpRef.current(qid), Math.min(1500 * e.tries, 8000));
+          } else {
+            setSaveFatal('Koneksi ke server gagal terus — jawaban mungkin belum tersimpan. Hubungi pengawas dan jangan tutup halaman ini.');
           }
         });
     },
@@ -858,6 +867,12 @@ export default function CbtRunnerPage() {
             <p className="text-xs font-black uppercase tracking-wide text-sand-400">
               Soal {cur + 1} dari {total} · bobot {q.weight}
             </p>
+            {saveFatal ? (
+              <div className="fixed inset-x-0 top-0 z-[90] animate-pulse bg-red-600 px-4 py-3 text-center shadow-lg">
+                <p className="text-sm font-extrabold text-white">⚠ JAWABAN GAGAL TERSIMPAN — HUBUNGI PENGAWAS</p>
+                <p className="mt-0.5 text-xs text-red-100">{saveFatal}</p>
+              </div>
+            ) : null}
             <p className={`text-[11px] ${saving === 'err' ? 'font-bold text-amber-600' : 'text-sand-400'}`}>
               {saving === 'saving' ? 'menyimpan…' : saving === 'err' ? '⚠ menyimpan ulang…' : saving === 'ok' ? '✓ tersimpan' : ''}
             </p>

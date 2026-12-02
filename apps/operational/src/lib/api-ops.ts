@@ -652,6 +652,22 @@ export const examAnswersMatrix = (id: string, classId: string) =>
 export const exportExamResults = (id: string, classId?: string) =>
   downloadFile(`/cbt/exams/${id}/results.xlsx${classId ? `?classId=${classId}` : ''}`, `hasil-ujian-${id.slice(0, 8)}.xlsx`);
 
+export type AnswerDetailItem = {
+  number: number; type: string; weight: number;
+  prompt: string | null; options: unknown; key: unknown;
+  answer: unknown; isCorrect: boolean | null; score: number;
+};
+export const examAnswerDetail = (examId: string, studentId: string) =>
+  req<{
+    student: { id: string; name: string; nisn: string | null };
+    attempt: { status: string; score: number | null; maxScore: number | null; submittedAt: string | null } | null;
+    items: AnswerDetailItem[];
+  }>(`/cbt/exams/${examId}/students/${studentId}/answers`);
+
+export const downloadAnswersXlsx = (examId: string, studentId?: string) =>
+  downloadFile(`/cbt/exams/${examId}/answers.xlsx${studentId ? `?studentId=${studentId}` : ''}`,
+    studentId ? 'rekap-jawaban-siswa.xlsx' : 'rekap-jawaban-semua.xlsx');
+
 export const updateExamGrade = (id: string, studentId: string, score: number) =>
   req(`/cbt/exams/${id}/grades`, { method: 'PATCH', json: { studentId, score } });
 

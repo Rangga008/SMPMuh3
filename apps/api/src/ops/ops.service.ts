@@ -545,21 +545,64 @@ export class OpsService {
     return { key, url: `/cbt/media/${key}` };
   }
 
+
+  /** Upsert butir soal per (scope, number) — ID soal stabil sehingga jawaban
+   *  siswa tidak pernah ikut terhapus saat guru mengedit. Soal yang hilang dari
+   *  daftar hanya boleh dihapus bila BELUM ada satu pun jawaban; bila sudah
+   *  dijawab, seluruh penyimpanan ditolak dengan pesan jelas. */
+  private async upsertQuestions(
+    tx: Prisma.TransactionClient,
+    scope: { examId: string } | { assessmentId: string },
+    questions: QuestionDto[],
+  ) {
+    const nums = questions.map((q) => q.number);
+    if (new Set(nums).size !== nums.length) {
+      throw new BadRequestException('Ada nomor soal ganda dalam daftar — periksa kembali.');
+    }
+    const where = 'examId' in scope ? { examId: scope.examId } : { assessmentId: scope.assessmentId, examId: null };
+    const existing = await tx.assessmentQuestion.findMany({
+      where,
+      select: { id: true, number: true, _count: { select: { examAnswers: true, answers: true } } },
+    });
+    const incoming = new Set(nums);
+    const removable = existing.filter((e) => !incoming.has(e.number));
+    const answered = removable.filter((e) => e._count.examAnswers > 0 || e._count.answers > 0);
+    if (answered.length) {
+      const list = answered.map((a) => a.number).sort((a, b) => a - b).join(', ');
+      throw new BadRequestException(
+        `Soal nomor ${list} sudah dijawab siswa dan TIDAK dapat dihapus — jawaban mereka akan ikut hilang. ` +
+        'Pilihan aman: pertahankan nomor soal tersebut (cukup ubah isi/bobotnya), atau batalkan penghapusan.',
+      );
+    }
+    if (removable.length) {
+      await tx.assessmentQuestion.deleteMany({ where: { id: { in: removable.map((r) => r.id) } } });
+    }
+    const idByNumber = new Map(existing.map((e) => [e.number, e.id]));
+    for (const q of questions) {
+      const data = {
+        type: q.type as never,
+        weight: q.weight ?? 1,
+        key: q.key === undefined ? Prisma.JsonNull : (sanitizeDeep(q.key) as Prisma.InputJsonValue),
+        prompt: q.prompt ? sanitizeHtml(q.prompt) : null,
+        options: q.options === undefined ? Prisma.JsonNull : (sanitizeDeep(q.options) as Prisma.InputJsonValue),
+        passageCode: q.passageCode ?? null,
+        media: q.media === undefined ? Prisma.JsonNull : (q.media as Prisma.InputJsonValue),
+      };
+      const existingId = idByNumber.get(q.number);
+      if (existingId) {
+        await tx.assessmentQuestion.update({ where: { id: existingId }, data });
+      } else {
+        const base = 'examId' in scope ? { examId: scope.examId, assessmentId: null } : { assessmentId: scope.assessmentId };
+        await tx.assessmentQuestion.create({ data: { ...base, number: q.number, ...data } });
+      }
+    }
+    return questions.length;
+  }
+
   async setQuestions(assessmentId: string, questions: QuestionDto[], passages?: PassageDto[]) {
     await this.prisma.assessment.findUniqueOrThrow({ where: { id: assessmentId } });
     return this.prisma.$transaction(async (tx) => {
-      await tx.assessmentQuestion.deleteMany({ where: { assessmentId } });
-      const created = await tx.assessmentQuestion.createMany({
-        data: questions.map((q) => ({
-          assessmentId, number: q.number, type: q.type as never,
-          weight: q.weight ?? 1,
-          key: q.key === undefined ? Prisma.JsonNull : (sanitizeDeep(q.key) as Prisma.InputJsonValue),
-          prompt: q.prompt ? sanitizeHtml(q.prompt) : null,
-          options: q.options === undefined ? Prisma.JsonNull : (sanitizeDeep(q.options) as Prisma.InputJsonValue),
-          passageCode: q.passageCode ?? null,
-          media: q.media === undefined ? Prisma.JsonNull : (q.media as Prisma.InputJsonValue),
-        })),
-      });
+      const count = await this.upsertQuestions(tx, { assessmentId }, questions);
       if (passages?.length) {
         const codes = new Set(passages.map((p) => p.code));
         await tx.assessmentPassage.deleteMany({ where: { assessmentId, code: { notIn: [...codes] } } });
@@ -572,7 +615,7 @@ export class OpsService {
           });
         }
       }
-      return { count: created.count, passages: passages?.length ?? 0 };
+      return { count, passages: passages?.length ?? 0 };
     });
   }
 
@@ -599,18 +642,7 @@ export class OpsService {
   async setExamQuestions(examId: string, questions: QuestionDto[], passages?: PassageDto[]) {
     const exam = await this.prisma.exam.findUniqueOrThrow({ where: { id: examId }, select: { id: true, assessmentId: true } });
     return this.prisma.$transaction(async (tx) => {
-      await tx.assessmentQuestion.deleteMany({ where: { examId } });
-      const created = await tx.assessmentQuestion.createMany({
-        data: questions.map((q) => ({
-          examId, assessmentId: null, number: q.number, type: q.type as never,
-          weight: q.weight ?? 1,
-          key: q.key === undefined ? Prisma.JsonNull : (sanitizeDeep(q.key) as Prisma.InputJsonValue),
-          prompt: q.prompt ? sanitizeHtml(q.prompt) : null,
-          options: q.options === undefined ? Prisma.JsonNull : (sanitizeDeep(q.options) as Prisma.InputJsonValue),
-          passageCode: q.passageCode ?? null,
-          media: q.media === undefined ? Prisma.JsonNull : (q.media as Prisma.InputJsonValue),
-        })),
-      });
+      const count = await this.upsertQuestions(tx, { examId }, questions);
       if (passages?.length) {
         const codes = new Set(passages.map((p) => p.code));
         await tx.assessmentPassage.deleteMany({ where: { assessmentId: exam.assessmentId, code: { notIn: [...codes] } } });
@@ -623,7 +655,7 @@ export class OpsService {
           });
         }
       }
-      return { count: created.count, passages: passages?.length ?? 0 };
+      return { count, passages: passages?.length ?? 0 };
     });
   }
 

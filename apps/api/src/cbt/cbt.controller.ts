@@ -103,6 +103,26 @@ export class CbtController {
     if (!classId) throw new BadRequestException('classId wajib untuk rekap jawaban.');
     return this.cbt.answerMatrix(id, classId, u);
   }
+  @Get('exams/:id/students/:sid/answers')
+  @RequirePermission(PERMISSIONS.CBT_MONITOR)
+  answerDetail(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Param('sid', ParseUUIDPipe) sid: string) {
+    return this.cbt.examAnswerDetail(id, sid, u);
+  }
+
+  @Get('exams/:id/answers.xlsx')
+  @RequirePermission(PERMISSIONS.CBT_MONITOR)
+  async answersExcel(
+    @CurrentUser() u: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Query('studentId') studentId: string | undefined,
+    @Res() res: import('express').Response,
+  ) {
+    const buf = await this.cbt.answersExcel(id, studentId || undefined, u);
+    res.setHeader('Content-Disposition', `attachment; filename="rekap-jawaban-${id.slice(0, 8)}.xlsx"`);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.send(buf);
+  }
+
   @Get('exams/:id/results.xlsx')
   @RequirePermission(PERMISSIONS.ACADEMIC_READ)
   async resultsExcel(

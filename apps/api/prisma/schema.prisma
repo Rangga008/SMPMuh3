@@ -2132,7 +2132,7 @@ model StudentAnswer {
   createdAt  DateTime @default(now()) @map("created_at")
   updatedAt  DateTime @updatedAt @map("updated_at")
 
-  question AssessmentQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  question AssessmentQuestion @relation(fields: [questionId], references: [id], onDelete: Restrict)
   student  Student            @relation(fields: [studentId], references: [id], onDelete: Cascade)
 
   @@unique([questionId, studentId])
@@ -2245,7 +2245,7 @@ model ExamAnswer {
   updatedAt  DateTime @updatedAt @map("updated_at")
 
   attempt  ExamAttempt        @relation(fields: [attemptId], references: [id], onDelete: Cascade)
-  question AssessmentQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  question AssessmentQuestion @relation(fields: [questionId], references: [id], onDelete: Restrict)
 
   @@unique([attemptId, questionId])
   @@map("exam_answers")

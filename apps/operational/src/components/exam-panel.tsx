@@ -16,6 +16,7 @@ import {
   examResults, exportExamResults, getExam, listMonitorExams, regenerateExamCode,
   updateExam, updateExamGrade, unblockAttempt, forceSubmitAttempt, resetAttempt,
   type ExamQuestion, type ExamView, type ItemAnalysis, type MonitorClass,
+  examAnswerDetail, downloadAnswersXlsx, type AnswerDetailItem,
 } from '@/lib/api-ops';
 
 const STATUS: Record<ExamView['status'], { label: string; tone: 'neutral' | 'primary' | 'danger' }> = {
@@ -47,6 +48,37 @@ export function ExamPanel({ id, embedded = false }: { id: string; embedded?: boo
   const [tab, setTab] = useState<'monitor' | 'hasil'>('monitor');
   const [monitor, setMonitor] = useState<{ examId: string; classes: MonitorClass[] } | null>(null);
   const [results, setResults] = useState<Awaited<ReturnType<typeof examResults>> | null>(null);
+  const [ansDetail, setAnsDetail] = useState<{ name: string; data: Awaited<ReturnType<typeof examAnswerDetail>> } | null>(null);
+  const [ansLoading, setAnsLoading] = useState(false);
+  const [xlsxMenu, setXlsxMenu] = useState(false);
+  const [xlsxStudent, setXlsxStudent] = useState('');
+
+  const openAnswers = (studentId: string, name: string) => {
+    setAnsLoading(true);
+    examAnswerDetail(exam!.id, studentId)
+      .then((data) => setAnsDetail({ name, data }))
+      .catch((e) => err(e, 'Gagal memuat jawaban.'))
+      .finally(() => setAnsLoading(false));
+  };
+
+  /** Teks ringkas jawaban/kunci untuk modal — indeks PG jadi huruf. */
+  const ansText = (v: unknown): string => {
+    if (v === null || v === undefined) return '—';
+    const letter = (n: number) => String.fromCharCode(65 + n);
+    if (typeof v === 'number') return letter(v);
+    if (Array.isArray(v)) {
+      if (v.every((x) => typeof x === 'number')) return (v as number[]).map(letter).join(', ');
+      return JSON.stringify(v);
+    }
+    if (typeof v === 'object') {
+      const o = v as Record<string, unknown>;
+      if (Array.isArray(o.choices)) return ansText(o.choices);
+      if (Array.isArray(o.pairs)) return (o.pairs as { left?: unknown; right?: unknown }[]).map((pr) => `${ansText(pr.left)}→${ansText(pr.right)}`).join('; ');
+      if (Array.isArray(o.statements)) return (o.statements as { answer?: unknown }[]).map((st, i) => `${i + 1}:${st.answer === true ? 'B' : st.answer === false ? 'S' : '—'}`).join(' ');
+      return JSON.stringify(v);
+    }
+    return String(v);
+  };
   const [analysis, setAnalysis] = useState<{ questions: ItemAnalysis[]; easiest: ItemAnalysis[]; hardest: ItemAnalysis[] } | null>(null);
   const [matrix, setMatrix] = useState<Awaited<ReturnType<typeof examAnswersMatrix>> | null>(null);
   const [matrices, setMatrices] = useState<Record<string, Awaited<ReturnType<typeof examAnswersMatrix>>>>({});
@@ -354,7 +386,7 @@ export function ExamPanel({ id, embedded = false }: { id: string; embedded?: boo
                       <option value="">Semua rombel</option>
                       {classes.filter((c) => exam.classIds.includes(c.id) && (!resJenjang || (results?.classes.find((x) => x.classId === c.id)?.gradeLevel ?? c.gradeLevel) === Number(resJenjang))).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                     </Select>
-                    <Button size="sm" variant="outline" onClick={() => void exportExamResults(exam.id, resClass || undefined).catch((e) => err(e, 'Gagal ekspor.'))}>⬇ Excel</Button>
+                    <Button size="sm" variant="outline" onClick={() => { setXlsxStudent(""); setXlsxMenu(true); }}>⬇ Excel</Button>
                   </div>
                 }>
                 {!results ? <p className="p-5 text-sm text-sand-400">Memuat…</p> : [...new Set(results.classes.map((c) => c.gradeLevel))].sort().map((g) => (
@@ -367,7 +399,13 @@ export function ExamPanel({ id, embedded = false }: { id: string; embedded?: boo
                       {c.students.map((s) => (
                         <tr key={s.studentId}>
                           <td className="px-5 py-2.5 text-xs text-sand-500">{s.nis ?? '—'}</td>
-                          <td className="px-5 py-2.5 font-medium text-sand-900">{s.name}</td>
+                          <td className="px-5 py-2.5 font-medium text-sand-900">
+                            <button type="button" className="text-left font-medium text-primary-700 underline decoration-dotted underline-offset-2 hover:text-primary-900"
+                              title="Lihat jawaban per butir"
+                              onClick={() => openAnswers(s.studentId, s.name)}>
+                              {s.name}
+                            </button>
+                          </td>
                           <td className="px-5 py-2.5">
                             <Badge tone={s.status === 'SUBMITTED' ? 'primary' : s.status === 'STARTED' ? 'accent' : 'neutral'}>
                               {s.status === 'SUBMITTED' ? 'Selesai' : s.status === 'STARTED' ? 'Mengerjakan' : 'Belum'}
@@ -543,6 +581,7 @@ export function ExamPanel({ id, embedded = false }: { id: string; embedded?: boo
 
   if (embedded) return body;
   return (
+    <>
     <Shell>
       <PageTitle
         title={exam?.title ?? 'Ujian'}
@@ -551,5 +590,86 @@ export function ExamPanel({ id, embedded = false }: { id: string; embedded?: boo
       />
       {body}
     </Shell>
+
+      {/* Modal detail jawaban per butir satu siswa. */}
+      <Modal open={ansDetail !== null} onClose={() => setAnsDetail(null)}
+        title={ansDetail ? `Jawaban — ${ansDetail.name}` : ''} size="lg">
+        {ansDetail ? (
+          <div>
+            <p className="mb-3 text-xs text-sand-500">
+              {ansDetail.data.attempt
+                ? `Status ${ansDetail.data.attempt.status === 'SUBMITTED' ? 'Selesai' : 'Mengerjakan'} · skor ${ansDetail.data.attempt.score ?? 0}/${ansDetail.data.attempt.maxScore ?? 0}`
+                : 'Siswa belum pernah masuk ujian.'}
+            </p>
+            <div className="max-h-[60vh] overflow-y-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-sand-200 text-left text-sand-500">
+                    <th className="px-2 py-1.5">No</th><th className="px-2 py-1.5">Jawaban Siswa</th>
+                    <th className="px-2 py-1.5">Kunci</th><th className="px-2 py-1.5 text-center">Nilai</th>
+                    <th className="px-2 py-1.5 text-right">Skor</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {ansDetail.data.items.map((it) => (
+                    <tr key={it.number} className="border-b border-sand-50">
+                      <td className="px-2 py-1.5 font-bold text-sand-900">{it.number}</td>
+                      <td className={`px-2 py-1.5 font-bold ${it.answer === null || it.answer === undefined ? 'text-sand-300' : it.isCorrect === true ? 'text-emerald-700' : it.isCorrect === false ? 'text-red-600' : 'text-sand-700'}`}>
+                        {ansText(it.answer)}
+                      </td>
+                      <td className="px-2 py-1.5 text-emerald-700">{ansText(it.key)}</td>
+                      <td className="px-2 py-1.5 text-center">
+                        {it.isCorrect === null || it.isCorrect === undefined ? <span className="text-sand-300">·</span>
+                          : it.isCorrect ? <Badge tone="primary">B</Badge> : <Badge tone="danger">S</Badge>}
+                      </td>
+                      <td className="px-2 py-1.5 text-right font-bold text-sand-800">{it.score}/{it.weight}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="mt-4 flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setAnsDetail(null)}>Tutup</Button>
+              <Button variant="outline" onClick={() => void downloadAnswersXlsx(exam!.id, ansDetail.data.student.id).catch((e) => err(e, 'Gagal mengunduh.'))}>
+                ⬇ Excel Siswa Ini
+              </Button>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+
+      {/* Modal pilihan export Excel — nilai vs rekap jawaban. */}
+      <Modal open={xlsxMenu} onClose={() => setXlsxMenu(false)} title="Unduh Excel — pilih jenis rekap" size="md">
+        <div className="space-y-3 text-sm">
+          <button type="button" className="w-full rounded-xl border border-sand-200 p-3 text-left transition hover:border-primary-300 hover:bg-primary-50"
+            onClick={() => { setXlsxMenu(false); void exportExamResults(exam!.id, resClass || undefined).catch((e) => err(e, 'Gagal ekspor.')); }}>
+            <p className="font-bold text-sand-900">📊 Rekap Nilai</p>
+            <p className="mt-0.5 text-xs text-sand-500">Nilai akhir per siswa per rombel + analisis butir — rekap standar{resClass ? ' rombel terpilih' : ' semua rombel'}.</p>
+          </button>
+          <button type="button" className="w-full rounded-xl border border-sand-200 p-3 text-left transition hover:border-primary-300 hover:bg-primary-50"
+            onClick={() => { setXlsxMenu(false); void downloadAnswersXlsx(exam!.id).catch((e) => err(e, 'Gagal mengunduh.')); }}>
+            <p className="font-bold text-sand-900">🧾 Rekap Jawaban Semua Siswa</p>
+            <p className="mt-0.5 text-xs text-sand-500">Dua sheet: matriks skor per butir (siswa × soal) + jawaban mentah per butir dengan baris KUNCI pembanding.</p>
+          </button>
+          <div className="rounded-xl border border-sand-200 p-3">
+            <p className="font-bold text-sand-900">👤 Rekap Jawaban per Siswa</p>
+            <p className="mt-0.5 text-xs text-sand-500">Rincian jawaban vs kunci per butir untuk satu siswa.</p>
+            <div className="mt-2 flex gap-2">
+              <Select value={xlsxStudent} onChange={(e) => setXlsxStudent(e.target.value)} className="flex-1" searchable>
+                <option value="">— pilih siswa —</option>
+                {(results?.classes ?? []).flatMap((c) => c.students.map((st) => (
+                  <option key={st.studentId} value={st.studentId}>{st.name} — {c.className}</option>
+                )))}
+              </Select>
+              <Button size="sm" variant="outline" disabled={!xlsxStudent}
+                onClick={() => { setXlsxMenu(false); void downloadAnswersXlsx(exam!.id, xlsxStudent).catch((e) => err(e, 'Gagal mengunduh.')); }}>
+                ⬇ Unduh
+              </Button>
+            </div>
+          </div>
+        </div>
+      </Modal>
+    </>
+
   );
 }

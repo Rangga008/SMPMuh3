@@ -1461,6 +1461,151 @@ export class CbtService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Ekspor Excel: Rekap Nilai per rombel + Analisis Butir + Rekap Jawaban. */
+  /** Detail jawaban per butir untuk satu siswa — untuk modal "lihat jawaban" di Hasil & Analisis. */
+  async examAnswerDetail(examId: string, studentId: string, user: AuthUser) {
+    await this.scopeOk(user, examId, false);
+    const student = await this.prisma.student.findUniqueOrThrow({
+      where: { id: studentId },
+      select: { id: true, name: true, nisn: true },
+    });
+    const attempt = await this.prisma.examAttempt.findFirst({
+      where: { examId, studentId },
+      include: { answers: true },
+    });
+    const questions = await this.prisma.assessmentQuestion.findMany({
+      where: { examId },
+      orderBy: { number: 'asc' },
+    });
+    const byQ = new Map((attempt?.answers ?? []).map((a) => [a.questionId, a]));
+    return {
+      student,
+      attempt: attempt
+        ? { status: attempt.status, score: attempt.score, maxScore: attempt.maxScore, submittedAt: attempt.submittedAt }
+        : null,
+      items: questions.map((q) => {
+        const a = byQ.get(q.id);
+        return {
+          number: q.number,
+          type: q.type,
+          weight: q.weight,
+          prompt: q.prompt,
+          options: q.options,
+          key: q.key,
+          answer: a?.answer ?? null,
+          isCorrect: a?.isCorrect ?? null,
+          score: a?.score ?? 0,
+        };
+      }),
+    };
+  }
+
+  /** Format jawaban/kunci jadi teks ringkas untuk Excel — indeks PG jadi huruf. */
+  private fmtAnswerText(v: unknown): string {
+    if (v === null || v === undefined) return '';
+    const letter = (n: number) => String.fromCharCode(65 + n);
+    if (typeof v === 'number') return letter(v);
+    if (Array.isArray(v)) {
+      if (v.every((x) => typeof x === 'number')) return (v as number[]).map(letter).join(', ');
+      return JSON.stringify(v);
+    }
+    if (typeof v === 'object') {
+      const o = v as Record<string, unknown>;
+      if (Array.isArray(o.choices)) return this.fmtAnswerText(o.choices);
+      if (Array.isArray(o.pairs)) return (o.pairs as unknown[]).map((pr) => {
+        const pair = pr as Record<string, unknown>;
+        return `${pair.left ?? ''}→${pair.right ?? ''}`;
+      }).join('; ');
+      if (Array.isArray(o.statements)) return (o.statements as unknown[]).map((st, i) => {
+        const s = st as Record<string, unknown>;
+        return `${i + 1}:${s.answer === true ? 'B' : s.answer === false ? 'S' : s.answer ?? '—'}`;
+      }).join(' ');
+      return JSON.stringify(v);
+    }
+    return String(v);
+  }
+
+  /** Excel rekap jawaban — mode 'all': matriks siswa × butir (skor per butir);
+   *  mode satu siswa: rincian jawaban vs kunci per butir. */
+  async answersExcel(examId: string, studentId: string | undefined, user: AuthUser): Promise<Buffer> {
+    const exam = await this.scopeOk(user, examId, false);
+    const questions = await this.prisma.assessmentQuestion.findMany({
+      where: { examId },
+      orderBy: { number: 'asc' },
+    });
+    const wb = XLSX.utils.book_new();
+    if (studentId) {
+      const d = await this.examAnswerDetail(examId, studentId, user);
+      const rows: (string | number)[][] = [
+        ['No', 'Tipe', 'Jawaban Siswa', 'Kunci', 'Benar', 'Skor', 'Bobot'],
+        ...d.items.map((it) => [
+          it.number, it.type,
+          this.fmtAnswerText(it.answer),
+          this.fmtAnswerText(it.key),
+          it.isCorrect === null ? '—' : it.isCorrect ? 'Ya' : 'Tidak',
+          it.score, it.weight,
+        ]),
+        ['', '', '', '', 'TOTAL', d.items.reduce((acc, x) => acc + x.score, 0), d.items.reduce((acc, x) => acc + x.weight, 0)],
+      ];
+      const ws = XLSX.utils.aoa_to_sheet(rows);
+      ws['!cols'] = [{ wch: 5 }, { wch: 8 }, { wch: 40 }, { wch: 30 }, { wch: 8 }, { wch: 7 }, { wch: 7 }];
+      XLSX.utils.book_append_sheet(wb, ws, 'Jawaban ' + d.student.name.slice(0, 20));
+    } else {
+      const { classes, enrollments } = await this.examClasses(exam);
+      const attempts = await this.prisma.examAttempt.findMany({
+        where: { examId },
+        include: { answers: true },
+      });
+      const byStudent = new Map(attempts.map((a) => [a.studentId, a]));
+      const students = await this.prisma.student.findMany({
+        where: { id: { in: enrollments.map((e) => e.studentId) } },
+        select: { id: true, name: true, nisn: true },
+      });
+      const stuById = new Map(students.map((x) => [x.id, x]));
+      const clsName = new Map(classes.map((c) => [c.id, c.name]));
+      const head = ['Rombel', 'NIS', 'Nama', ...questions.map((q) => `S${q.number}`), 'Total', 'Skor Maks'];
+      const rows: (string | number)[][] = [head];
+      const sorted = [...enrollments].sort((a, b) => {
+        const sa = stuById.get(a.studentId)?.name ?? '';
+        const sb = stuById.get(b.studentId)?.name ?? '';
+        return (clsName.get(a.classId) ?? '').localeCompare(clsName.get(b.classId) ?? '') || sa.localeCompare(sb);
+      });
+      for (const en of sorted) {
+        const stu = stuById.get(en.studentId);
+        const att = byStudent.get(en.studentId);
+        const ansByQ = new Map((att?.answers ?? []).map((a) => [a.questionId, a]));
+        rows.push([
+          clsName.get(en.classId) ?? '', stu?.nisn ?? '', stu?.name ?? '',
+          ...questions.map((q) => ansByQ.get(q.id)?.score ?? (att ? 0 : '')),
+          att?.score ?? '', att?.maxScore ?? '',
+        ]);
+      }
+      const ws = XLSX.utils.aoa_to_sheet(rows);
+      ws['!cols'] = [{ wch: 9 }, { wch: 12 }, { wch: 28 }, ...questions.map(() => ({ wch: 5 })), { wch: 8 }, { wch: 9 }];
+      XLSX.utils.book_append_sheet(wb, ws, 'Skor per Butir');
+      // Sheet 2 — jawaban mentah per butir (huruf pilihan)
+      const head2 = ['Rombel', 'NIS', 'Nama', ...questions.map((q) => `S${q.number}`)];
+      const rows2: (string | number)[][] = [head2];
+      for (const en of sorted) {
+        const stu = stuById.get(en.studentId);
+        const att = byStudent.get(en.studentId);
+        const ansByQ = new Map((att?.answers ?? []).map((a) => [a.questionId, a]));
+        rows2.push([
+          clsName.get(en.classId) ?? '', stu?.nisn ?? '', stu?.name ?? '',
+          ...questions.map((q) => {
+            const a = ansByQ.get(q.id);
+            return a ? this.fmtAnswerText(a.answer) : '';
+          }),
+        ]);
+      }
+      // baris kunci di atas (sesudah header) untuk pembandingan cepat
+      rows2.splice(1, 0, ['', '', '** KUNCI **', ...questions.map((q) => this.fmtAnswerText(q.key))]);
+      const ws2 = XLSX.utils.aoa_to_sheet(rows2);
+      ws2['!cols'] = [{ wch: 9 }, { wch: 12 }, { wch: 28 }, ...questions.map(() => ({ wch: 6 }))];
+      XLSX.utils.book_append_sheet(wb, ws2, 'Jawaban per Butir');
+    }
+    return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+  }
+
   async resultsExcel(examId: string, classId: string | undefined, user: AuthUser) {
     const exam = await this.scopeOk(user, examId, false);
     const [res, ana] = await Promise.all([
@@ -1552,8 +1697,10 @@ export class CbtService implements OnModuleInit, OnModuleDestroy {
       }
     }
     const r = await this.ops.setExamQuestions(examId, questions);
-    await this.audit.log({ actorId: user.id, action: 'exam.questions-set', entity: 'exam', entityId: examId, metadata: { count: r.count } });
-    return r;
+    this.invalidateExamCache(examId);
+    const attempts = await this.prisma.examAttempt.count({ where: { examId } });
+    await this.audit.log({ actorId: user.id, action: 'exam.questions-set', entity: 'exam', entityId: examId, metadata: { count: r.count, attemptsLive: attempts } });
+    return { ...r, ...(attempts ? { warning: `Ujian sedang/sudah dikerjakan ${attempts} siswa — perubahan soal berlaku untuk penilaian berikutnya.` } : {}) };
   }
 
   async importExamQuestions(examId: string, file: Express.Multer.File, user: AuthUser) {
@@ -1574,8 +1721,10 @@ export class CbtService implements OnModuleInit, OnModuleDestroy {
       }
     }
     const r = await this.ops.setExamQuestions(examId, questions, passages);
-    await this.audit.log({ actorId: user.id, action: 'exam.questions-import', entity: 'exam', entityId: examId, metadata: { count: r.count } });
-    return r;
+    this.invalidateExamCache(examId);
+    const attempts = await this.prisma.examAttempt.count({ where: { examId } });
+    await this.audit.log({ actorId: user.id, action: 'exam.questions-import', entity: 'exam', entityId: examId, metadata: { count: r.count, attemptsLive: attempts } });
+    return { ...r, ...(attempts ? { warning: `Ujian sedang/sudah dikerjakan ${attempts} siswa — perubahan soal berlaku untuk penilaian berikutnya.` } : {}) };
   }
 
   async examPassages(examId: string, user: AuthUser) {

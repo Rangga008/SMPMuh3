@@ -1886,6 +1886,16 @@ export class AcademicService {
         'Sudah ada siswa yang mengerjakan — asesmen ini tidak bisa dihapus.',
       );
     }
+    // StudentAnswer (input manual di luar sesi CBT) memblokir cascade —
+    // FK kini RESTRICT demi melindungi jawaban siswa.
+    const manualAnswers = await this.prisma.studentAnswer.count({
+      where: { question: { assessmentId: id } },
+    });
+    if (manualAnswers) {
+      throw new ConflictException(
+        'Ada jawaban siswa tersimpan pada soal asesmen ini — hapus jawaban lewat reset pengerjaan dulu, atau cukup nonaktifkan asesmen.',
+      );
+    }
     // Exams, grades, questions, passages ter-cascade dari relasi schema.
     return this.prisma.assessment.delete({ where: { id } });
   }
