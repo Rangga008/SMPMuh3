@@ -1,5 +1,5 @@
 # apps/api — NestJS API. Build context: repository root.
-FROM node:22-alpine AS deps
+FROM node:22-alpine3.24 AS deps
 WORKDIR /app
 RUN corepack enable
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
@@ -20,9 +20,10 @@ RUN pnpm --filter @smpmuh3/types build \
     && rm -f apps/api/tsconfig.build.tsbuildinfo \
     && pnpm --filter @smpmuh3/api build
 
-FROM node:22-alpine AS runner
+FROM node:22-alpine3.24 AS runner
 WORKDIR /app
 ENV NODE_ENV=production
+# Base dipin ke alpine3.24: alpine >= 3.25 menghapus postgresql16-client.
 # postgresql16-client → pg_dump/psql untuk Cadangan & Pemulihan Database.
 # DIPIN ke 16.x — harus sama mayor dengan server Postgres di compose;
 # client lebih baru memakai parameter SET yang tidak dikenal server lama.
