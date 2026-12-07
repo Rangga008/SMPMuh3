@@ -38,6 +38,7 @@ export default function MonitorCbtPage() {
   const { confirm, dialog } = useConfirm();
   const [exams, setExams] = useState<ExamListItem[]>([]);
   const [grade, setGrade] = useState<number | null>(null);
+  const [fStatus, setFStatus] = useState<'OPEN' | 'DRAFT' | 'CLOSED'>('OPEN');
   const [examId, setExamId] = useState('');
   const [classId, setClassId] = useState<string | null>(null);
   const [monitor, setMonitor] = useState<{ examId: string; classes: MonitorClass[] } | null>(null);
@@ -54,8 +55,14 @@ export default function MonitorCbtPage() {
       .catch((e) => setError(e instanceof ApiError ? e.message : 'Gagal memuat daftar ujian.'));
   }, []);
 
-  const grades = [...new Set(exams.flatMap((x) => x.classes.map((c) => c.gradeLevel)))].sort((a, b) => a - b);
-  const filtered = grade === null ? exams : exams.filter((x) => x.classes.some((c) => c.gradeLevel === grade));
+  // Jenjang ujian — rombel peserta, atau gradeLevel ujian itu sendiri
+  // (ujian eksternal/tryout tidak punya rombel).
+  const gradesOf = (x: ExamListItem) =>
+    x.classes.length ? x.classes.map((c) => c.gradeLevel) : [x.gradeLevel ?? 0].filter((g) => g > 0);
+  const grades = [...new Set(exams.flatMap(gradesOf))].sort((a, b) => a - b);
+  const byStatus = exams.filter((x) => x.status === fStatus);
+  const filtered = grade === null ? byStatus : byStatus.filter((x) => gradesOf(x).includes(grade));
+  const countOf = (st: 'OPEN' | 'DRAFT' | 'CLOSED') => exams.filter((x) => x.status === st).length;
   const exam = exams.find((x) => x.id === examId) ?? null;
   const monClasses = (monitor?.classes ?? []).filter((c) => grade === null || c.gradeLevel === grade);
   const openClass = monClasses.find((c) => c.classId === classId) ?? null;
@@ -166,11 +173,13 @@ export default function MonitorCbtPage() {
             onClick={() => void attemptAction('reset', s)}>
             ↺ Reset
           </button>
+          {!s.external ? (
           <button type="button" disabled={busyId === s.studentId}
             className="rounded-lg bg-primary-50 px-2.5 py-1 text-[11px] font-bold text-primary-700 transition hover:bg-primary-100 disabled:opacity-50"
             onClick={() => void regenPw(s)}>
             🔑 Password
           </button>
+          ) : null}
         </div>
       ) : null}
     </li>
@@ -182,6 +191,21 @@ export default function MonitorCbtPage() {
       {dialog}
       {error ? <p className="mb-4 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p> : null}
       {notice ? <p className="mb-4 rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{notice}</p> : null}
+
+      {/* Kategori status — seperti di asesmen: berlangsung/draf/selesai tidak
+          menumpuk jadi satu daftar. Default: yang sedang berlangsung. */}
+      <div className="mb-4 flex flex-wrap gap-2">
+        {([
+          { k: 'OPEN' as const, label: '🔴 Berlangsung' },
+          { k: 'DRAFT' as const, label: '📋 Draf' },
+          { k: 'CLOSED' as const, label: '✔ Selesai' },
+        ]).map((t) => (
+          <button key={t.k} onClick={() => { setFStatus(t.k); setExamId(''); setClassId(null); }}
+            className={`rounded-xl border px-4 py-2 text-sm font-bold transition ${fStatus === t.k ? 'border-primary-600 bg-primary-50 text-primary-700' : 'border-sand-300 bg-white text-sand-600 hover:border-sand-400'}`}>
+            {t.label} <span className="ml-1 rounded-full bg-sand-100 px-1.5 py-0.5 text-[10px]">{countOf(t.k)}</span>
+          </button>
+        ))}
+      </div>
 
       {/* Langkah 1 — jenjang */}
       <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -202,7 +226,10 @@ export default function MonitorCbtPage() {
       {!examId ? (
         <Widget title={`Pilih Ujian${grade ? ` — Kelas ${grade}` : ''}`}>
           {filtered.length === 0 ? (
-            <p className="p-5 text-sm text-sand-400">Belum ada ujian untuk jenjang ini.</p>
+            <p className="p-5 text-sm text-sand-400">
+              Tidak ada ujian {fStatus === 'OPEN' ? 'yang sedang berlangsung' : fStatus === 'DRAFT' ? 'berstatus draf' : 'yang selesai'}{grade ? ` untuk kelas ${grade}` : ''}.
+              {fStatus === 'OPEN' && countOf('CLOSED') ? ' Ujian yang sudah selesai ada di kategori Selesai.' : ''}
+            </p>
           ) : (
             <div className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3">
               {filtered.map((x) => (
@@ -210,12 +237,15 @@ export default function MonitorCbtPage() {
                   className="rounded-2xl border border-sand-200 bg-white p-4 text-left shadow-card transition hover:border-primary-400 hover:shadow-md">
                   <div className="flex items-start justify-between gap-2">
                     <p className="font-extrabold text-sand-900">{x.title}</p>
-                    <Badge tone={STATUS[x.status].tone}>{STATUS[x.status].label}</Badge>
+                    <span className="flex shrink-0 gap-1">
+                      {x.isExternal ? <Badge tone="accent">Tryout</Badge> : null}
+                      <Badge tone={STATUS[x.status].tone}>{STATUS[x.status].label}</Badge>
+                    </span>
                   </div>
                   <p className="mt-1 text-xs text-sand-500">{x.subject?.name ?? x.assessment.subject?.name ?? '—'} · {x.assessment.name}</p>
                   <p className="mt-1 text-xs text-sand-500">{dt(x.startAt)} → {dt(x.endAt)}</p>
                   <p className="mt-2 text-xs text-sand-600">
-                    {x.classes.map((c) => c.name).join(', ')} · {x._count?.attempts ?? 0} masuk
+                    {x.isExternal ? 'Peserta umum (tryout)' : x.classes.map((c) => c.name).join(', ')} · {x._count?.attempts ?? 0} masuk
                   </p>
                 </button>
               ))}

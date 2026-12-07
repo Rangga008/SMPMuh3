@@ -31,7 +31,7 @@ export const KURIKULUM_ROLES = [...ADM, 'staff_kurikulum'];
 /** Guru mapel punya sidebar sendiri (menu Mengajar) — bukan seluruh menu Kurikulum. */
 const GURU_ROLES = ['guru_mapel'];
 const KESISWAAN_ROLES = [...ADM, 'staff_kesiswaan'];
-const TU_ROLES = [...ADM, 'kepala_tu', 'staff_tu', 'staff_sarpras'];
+export const TU_ROLES = [...ADM, 'kepala_tu', 'staff_tu', 'staff_sarpras'];
 const KEUANGAN_ROLES = [...ADM, 'bendahara'];
 const KEPEGAWAIAN_ROLES = [...ADM, 'kepala_tu', 'staff_tu'];
 const SPMB_ROLES = [...ADM, 'spmb_admin'];

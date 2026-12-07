@@ -32,7 +32,7 @@ import {
   type SpmbSummary,
 } from '@/lib/api';
 import { listArchives, listCollections, listUniforms } from '@/lib/api-ops';
-import { KURIKULUM_ROLES } from '@/config/nav';
+import { KURIKULUM_ROLES, TU_ROLES } from '@/config/nav';
 
 const rp = (n: number) => `Rp ${n.toLocaleString('id-ID')}`;
 
@@ -63,6 +63,10 @@ export default function DashboardPage() {
 
   const can = (p: string) => (perms ?? []).includes(p);
   const inKurikulum = roles.some((r) => KURIKULUM_ROLES.includes(r));
+  const inTU = roles.some((r) => [...TU_ROLES, 'kepala_sekolah'].includes(r));
+  // Widget/aksi Tata Usaha (surat, mutasi, arsip TU) hanya relevan untuk bidang
+  // TU & kepsek — role lain (mis. kurikulum) memegang TATAUSAHA_READ semata untuk
+  // administrasi absensi pegawai, bukan persuratan.
 
   useEffect(() => {
     const errs: string[] = [];
@@ -238,7 +242,7 @@ export default function DashboardPage() {
             ) : <p className="text-sm text-sand-500">Memuat…</p>}
           </Widget>
         ) : null}
-        {can(PERMISSIONS.TATAUSAHA_READ) ? (
+        {inTU && can(PERMISSIONS.TATAUSAHA_READ) ? (
           <Widget title="Ringkasan Tata Usaha" action={<Link href="/tata-usaha/surat" className="text-xs font-semibold text-primary-700 hover:underline">Buka Surat →</Link>}>
             {tu ? (
               <div className="grid gap-3 sm:grid-cols-4">
@@ -308,7 +312,7 @@ export default function DashboardPage() {
               </Link>
             </li>
             ) : null}
-            {can(PERMISSIONS.TATAUSAHA_READ) ? (
+            {inTU && can(PERMISSIONS.TATAUSAHA_READ) ? (
             <li>
               <Link href="/tata-usaha/surat" className="flex items-center justify-between rounded-xl bg-sand-50 px-3.5 py-2.5 text-sand-800 transition-colors hover:bg-primary-50 hover:text-primary-800">
                 📁 Agenda surat TU <span aria-hidden>→</span>

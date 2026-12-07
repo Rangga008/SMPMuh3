@@ -316,10 +316,15 @@ export class CbtService implements OnModuleInit, OnModuleDestroy {
   /** Daftar ujian untuk monitor — semua staf (proktor/pengawas/tendik/guru/admin). */
   async listMonitorExams(academicYearId?: string) {
     const exams = await this.prisma.exam.findMany({
-      where: academicYearId ? { academicYearId } : {},
+      where: {
+        ...(academicYearId ? { academicYearId } : {}),
+        // Konsisten dengan daftar asesmen: yang diarsip/dibuang tidak
+        // menumpuk di monitor — datanya tetap utuh & bisa diaktifkan lagi.
+        assessment: { archivedAt: null, deletedAt: null },
+      },
       include: {
         subject: { select: { name: true } },
-        assessment: { select: { name: true, subject: { select: { name: true } } } },
+        assessment: { select: { name: true, typeCode: true, subject: { select: { name: true } } } },
         _count: { select: { attempts: true } },
       },
       orderBy: { startAt: 'asc' },
@@ -457,6 +462,15 @@ export class CbtService implements OnModuleInit, OnModuleDestroy {
     const blockAfter = dto.blockAfter ?? exam.blockAfter;
     if (blockAfter > 0 && warnAfter >= blockAfter) {
       throw new BadRequestException('Ambang blokir harus lebih besar dari ambang peringatan.');
+    }
+    if (dto.isExternal !== undefined && dto.isExternal !== exam.isExternal) {
+      const attempts = await this.prisma.examAttempt.count({ where: { examId: id } });
+      if (attempts > 0) {
+        throw new ConflictException(
+          `Ujian ini sudah memiliki ${attempts} pengerjaan peserta — status eksternal/internal tidak dapat diubah lagi. ` +
+          'Buat asesmen baru bila perlu format berbeda.',
+        );
+      }
     }
     const updated = await this.prisma.exam.update({
       where: { id },
@@ -1018,11 +1032,13 @@ export class CbtService implements OnModuleInit, OnModuleDestroy {
 
   // ---------- Aksi pengawas pada sesi siswa (monitor) ----------
 
-  private async attemptOf(examId: string, studentId: string) {
-    const a = await this.prisma.examAttempt.findUnique({
-      where: { examId_studentId: { examId, studentId } },
+  private async attemptOf(examId: string, refId: string) {
+    // refId bisa studentId (internal) atau participantId (eksternal/tryout) —
+    // aksi pengawas (unblock/reset/kumpulkan) berlaku sama untuk keduanya.
+    const a = await this.prisma.examAttempt.findFirst({
+      where: { examId, OR: [{ studentId: refId }, { participantId: refId }] },
     });
-    if (!a) throw new NotFoundException('Siswa ini belum punya sesi ujian.');
+    if (!a) throw new NotFoundException('Peserta ini belum punya sesi ujian.');
     return a;
   }
 
@@ -1348,9 +1364,67 @@ export class CbtService implements OnModuleInit, OnModuleDestroy {
       },
     });
     if (!exam) throw new NotFoundException('Ujian tidak ditemukan.');
+    const now = Date.now();
+    // Ujian eksternal/tryout: peserta bukan siswa ter-enrollment — bangun
+    // pseudo-rombel dari partisipan agar pengawas tetap bisa memantau &
+    // melakukan aksi (unblock/reset/kumpulkan) seperti ujian internal.
+    if (exam.isExternal) {
+      const participants = await this.prisma.externalParticipant.findMany({
+        where: { examId },
+        include: {
+          attempts: {
+            include: { _count: { select: { answers: { where: { NOT: { answer: { equals: Prisma.JsonNull } } } } } } },
+          },
+        },
+        orderBy: { name: 'asc' },
+      });
+      const students = participants.map((pt) => {
+        const a = pt.attempts[0];
+        const flags: string[] = [];
+        if (a?.status === 'SUBMITTED' && a.submittedAt && exam.durationMin > 0) {
+          const usedMin = (a.submittedAt.getTime() - a.startedAt.getTime()) / 60_000;
+          if (usedMin < exam.durationMin * 0.2) flags.push('SELESAI_CEPAT');
+          if ((a._count?.answers ?? 0) === 0) flags.push('TANPA_JAWABAN');
+        }
+        if ((a?.enterCount ?? 0) > 2) flags.push('MASUK_BERKALI');
+        const status = !a ? 'BELUM'
+          : a.status === 'SUBMITTED' ? 'SELESAI'
+          : a.status === 'BLOCKED' ? 'DIBLOKIR'
+          : 'MENGERJAKAN';
+        return {
+          studentId: pt.id, // id peserta — aksi pengawas me-resolve keduanya
+          name: pt.name,
+          nis: `${pt.schoolOrigin} · ${pt.phone}`,
+          external: true,
+          status,
+          answered: a?._count.answers ?? 0,
+          startedAt: a?.startedAt ?? null,
+          submittedAt: a?.submittedAt ?? null,
+          remainingSec: a && a.status === 'STARTED' ? Math.max(0, Math.floor((a.deadline.getTime() - now) / 1000)) : null,
+          score: a?.status === 'SUBMITTED' ? a.score : null,
+          maxScore: a?.status === 'SUBMITTED' ? a.maxScore : null,
+          enterCount: a?.enterCount ?? 0,
+          violations: a?.violations ?? 0,
+          blockedAt: a?.blockedAt ?? null,
+          flags,
+        };
+      });
+      return {
+        examId,
+        classes: [{
+          classId: 'external',
+          className: 'Peserta Tryout',
+          gradeLevel: exam.gradeLevel ?? 0,
+          total: students.length,
+          done: students.filter((x) => x.status === 'SELESAI').length,
+          working: students.filter((x) => x.status === 'MENGERJAKAN').length,
+          violations: students.filter((x) => x.flags.length > 0 || x.violations > 0 || x.status === 'DIBLOKIR').length,
+          students,
+        }],
+      };
+    }
     const { classes, enrollments } = await this.examClasses(exam);
     const byStudent = new Map(exam.attempts.map((a) => [a.studentId, a]));
-    const now = Date.now();
     return {
       examId,
       classes: classes.map((c) => {

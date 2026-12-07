@@ -606,6 +606,8 @@ export interface MonitorClass {
   total: number; done: number; working: number; violations: number;
   students: {
     studentId: string; name: string; nis?: string | null;
+    /** true = peserta eksternal/tryout (bukan siswa) — tanpa password login. */
+    external?: boolean;
     status: 'BELUM' | 'MENGERJAKAN' | 'SELESAI' | 'DIBLOKIR';
     answered: number; startedAt?: string | null; submittedAt?: string | null;
     remainingSec?: number | null; score?: number | null; maxScore?: number | null;

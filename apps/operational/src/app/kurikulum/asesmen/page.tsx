@@ -87,6 +87,7 @@ export default function AsesmenPage() {
 
   // Form state — nama otomatis disarankan dari jenis+mapel+jenjang.
   const [fType, setFType] = useState('SUMATIF');
+  const [fExternal, setFExternal] = useState(false);
   const [fMapel, setFMapel] = useState('');
   const [fGrade, setFGrade] = useState(0);
   const [fName, setFName] = useState('');
@@ -142,6 +143,7 @@ export default function AsesmenPage() {
 
   const openNew = () => {
     setFType('SUMATIF'); setFMapel(''); setFGrade(0); setFName(''); setFNameTouched(false);
+    setFExternal(false);
     setFMax(100); setFClasses(new Set()); setError(null);
     setShowNew(true);
   };
@@ -151,6 +153,7 @@ export default function AsesmenPage() {
     setFGrade(ex?.gradeLevel ?? a.class?.gradeLevel ?? 0);
     setFName(a.name); setFNameTouched(true);
     setFMax(a.maxScore); setFClasses(new Set(ex?.classIds ?? []));
+    setFExternal(ex?.isExternal ?? false);
     setEditing(a);
   };
 
@@ -184,7 +187,8 @@ export default function AsesmenPage() {
         maxScore: fMax || 100,
         subjectId: fMapel,
         gradeLevel: fGrade,
-        classIds: [...fClasses],
+        classIds: fExternal ? [] : [...fClasses],
+        isExternal: fExternal,
       };
       if (!target) {
         await createAssessment({ ...dto, academicYearId: yearId });
@@ -284,6 +288,15 @@ export default function AsesmenPage() {
             placeholder="ASAS BAHASA ARAB KELAS 9"
           />
         </Field>
+        <label className="flex items-start gap-2.5 rounded-xl border border-accent-200 bg-accent-50 px-3.5 py-2.5 sm:col-span-2">
+          <input type="checkbox" checked={fExternal} onChange={(e) => setFExternal(e.target.checked)} className="mt-0.5" />
+          <span className="text-xs">
+            <b className="text-accent-900">Ujian eksternal / tryout</b> — peserta umum (calon siswa) masuk tanpa akun:
+            cukup nama, asal sekolah, no. HP &amp; kode di halaman CBT. Tidak memakai rombel;
+            data peserta terkumpul sebagai data calon siswa di tab Hasil.
+          </span>
+        </label>
+        {!fExternal && (
         <Field label={`Rombel Peserta${fGrade ? ` — Kelas ${fGrade}` : ''}`} className="sm:col-span-2"
           hint="Dikosongkan = semua rombel pada jenjang. Centang ulang untuk membatasi.">
           <div className="flex flex-wrap gap-2 rounded-xl border border-sand-200 p-3">
@@ -298,6 +311,7 @@ export default function AsesmenPage() {
             )}
           </div>
         </Field>
+        )}
         <div className="flex justify-end gap-2 sm:col-span-2">
           <Button type="button" variant="ghost" onClick={() => (target ? setEditing(null) : setShowNew(false))}>
             Batal
@@ -455,6 +469,7 @@ export default function AsesmenPage() {
                     <p className="flex flex-wrap items-center gap-2 text-sm font-bold text-sand-900">
                       {a.name}
                       <Badge tone={TYPE_TONE[a.type] ?? 'neutral'}>{a.type}</Badge>
+                      {ex?.isExternal ? <Badge tone="accent">Tryout Eksternal</Badge> : null}
                       {st ? <Badge tone={st.tone}>{st.label}</Badge> : null}
                     </p>
                     <p className="mt-0.5 text-xs text-sand-500">

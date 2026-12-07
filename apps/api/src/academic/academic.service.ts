@@ -1705,7 +1705,8 @@ export class AcademicService {
 
   async createAssessment(dto: AssessmentDto, actorId: string) {
     let classIds = dto.classIds ?? [];
-    if (!classIds.length) {
+    if (dto.isExternal) classIds = [];
+    if (!classIds.length && !dto.isExternal) {
       const cs = await this.prisma.class.findMany({
         where: { academicYearId: dto.academicYearId, gradeLevel: dto.gradeLevel },
         select: { id: true },
@@ -1735,6 +1736,7 @@ export class AcademicService {
         gradeLevel: dto.gradeLevel,
         academicYearId: dto.academicYearId,
         classIds,
+        isExternal: dto.isExternal ?? false,
         startAt: now,
         endAt: new Date(now.getTime() + 864e5),
         durationMin: 90,
@@ -1768,7 +1770,7 @@ export class AcademicService {
           select: {
             id: true, code: true, title: true, status: true, subjectId: true,
             gradeLevel: true, classIds: true, startAt: true, endAt: true,
-            durationMin: true,
+            durationMin: true, isExternal: true,
             _count: { select: { attempts: true, questions: true } },
           },
         },
@@ -1792,7 +1794,7 @@ export class AcademicService {
           select: {
             id: true, code: true, title: true, status: true, subjectId: true,
             gradeLevel: true, classIds: true, startAt: true, endAt: true,
-            durationMin: true,
+            durationMin: true, isExternal: true,
             _count: { select: { attempts: true, questions: true } },
           },
         },
@@ -1872,6 +1874,22 @@ export class AcademicService {
     }
     const updated = await this.prisma.assessment.update({ where: { id }, data });
     // Sinkronkan ke ujian pendamping — asesmen & ujian adalah satu entitas.
+    if (dto.isExternal !== undefined) {
+      // Transisi internal↔eksternal berbahaya bila sudah ada pengerjaan:
+      // peserta internal (siswa) & eksternal (calon siswa) tak bisa dicampur.
+      const exams = await this.prisma.exam.findMany({
+        where: { assessmentId: id },
+        select: { id: true, isExternal: true, _count: { select: { attempts: true } } },
+      });
+      const conflict = exams.find((ex) => ex.isExternal !== dto.isExternal && ex._count.attempts > 0);
+      if (conflict) {
+        throw new ConflictException(
+          'Ujian ini sudah memiliki pengerjaan peserta — status eksternal/internal tidak dapat diubah lagi. ' +
+          'Buat asesmen baru bila perlu format berbeda.',
+        );
+      }
+    }
+    const toExternal = dto.isExternal === true;
     await this.prisma.exam.updateMany({
       where: { assessmentId: id },
       data: {
@@ -1879,6 +1897,9 @@ export class AcademicService {
         ...(dto.subjectId !== undefined ? { subjectId: dto.subjectId || null } : {}),
         ...(dto.gradeLevel !== undefined ? { gradeLevel: dto.gradeLevel } : {}),
         ...(dto.classIds !== undefined ? { classIds: dto.classIds } : {}),
+        ...(dto.isExternal !== undefined ? { isExternal: dto.isExternal } : {}),
+        // Beralih ke eksternal → rombel tidak lagi relevan (peserta umum).
+        ...(toExternal ? { classIds: [] } : {}),
       },
     });
     return updated;

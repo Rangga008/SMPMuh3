@@ -1996,6 +1996,7 @@ export interface AssessmentExamView {
   startAt: string;
   endAt: string;
   durationMin: number;
+  isExternal?: boolean;
   _count?: { attempts: number; questions: number };
 }
 export interface AssessmentView {

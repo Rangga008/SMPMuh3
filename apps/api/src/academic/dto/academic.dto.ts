@@ -502,6 +502,12 @@ export class AssessmentDto {
   @Min(1)
   @Max(1000)
   maxScore?: number;
+
+  /** Ujian eksternal/tryout — peserta umum tanpa akun (nama+sekolah+HP+kode).
+   *  Tidak memakai rombel; peserta terkumpul sebagai data calon siswa. */
+  @IsOptional()
+  @IsBoolean()
+  isExternal?: boolean;
 }
 
 export class AssessmentUpdateDto {
@@ -542,6 +548,10 @@ export class AssessmentUpdateDto {
   @Min(1)
   @Max(1000)
   maxScore?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  isExternal?: boolean;
 }
 
 export class GradeDto {
