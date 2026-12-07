@@ -2011,13 +2011,18 @@ export interface AssessmentView {
   exams?: AssessmentExamView[];
   _count?: { grades: number; questions: number };
 }
-export const listAssessments = (academicYearId?: string, classId?: string) => {
+export const listAssessments = (academicYearId?: string, classId?: string, bin?: 'archived' | 'trash') => {
   const p = new URLSearchParams();
   if (academicYearId) p.set('academicYearId', academicYearId);
   if (classId) p.set('classId', classId);
+  if (bin) p.set('bin', bin);
   const s = p.toString();
   return req<AssessmentView[]>(`/assessments${s ? `?${s}` : ''}`);
 };
+export const archiveAssessment = (id: string) => req(`/assessments/${id}/archive`, { method: 'PATCH' });
+export const unarchiveAssessment = (id: string) => req(`/assessments/${id}/unarchive`, { method: 'PATCH' });
+export const restoreAssessment = (id: string) => req(`/assessments/${id}/restore`, { method: 'PATCH' });
+export const permanentDeleteAssessment = (id: string) => req(`/assessments/${id}/permanent`, { method: 'DELETE' });
 export const createAssessment = (dto: Record<string, unknown>) =>
   req<AssessmentView>('/assessments', { method: 'POST', json: dto });
 

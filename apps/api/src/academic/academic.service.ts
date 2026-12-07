@@ -1745,8 +1745,15 @@ export class AcademicService {
     return assessment;
   }
 
-  listAssessments(academicYearId?: string, classId?: string) {
-    const where: Prisma.AssessmentWhereInput = {};
+  /** bin: '' aktif · 'archived' arsip/selesai · 'trash' tong sampah.
+   *  Terhapus (trash) tidak pernah tampil di daftar mana pun kecuali diminta. */
+  listAssessments(academicYearId?: string, classId?: string, bin?: string) {
+    const where: Prisma.AssessmentWhereInput =
+      bin === 'trash'
+        ? { deletedAt: { not: null } }
+        : bin === 'archived'
+          ? { deletedAt: null, archivedAt: { not: null } }
+          : { deletedAt: null, archivedAt: null };
     if (academicYearId) where.academicYearId = academicYearId;
     // Asesmen tanpa rombel (classId null = "semua rombel") berlaku untuk
     // kelas mana pun — selalu ikut saat difilter per rombel.
@@ -1875,6 +1882,51 @@ export class AcademicService {
       },
     });
     return updated;
+  }
+
+  /** Arsipkan asesmen selesai — hilang dari daftar utama, data utuh, bisa diaktifkan lagi. */
+  async archiveAssessment(id: string) {
+    await this.prisma.assessment.findUniqueOrThrow({ where: { id } });
+    await this.prisma.assessment.update({ where: { id }, data: { archivedAt: new Date() } });
+    return { ok: true };
+  }
+
+  async unarchiveAssessment(id: string) {
+    await this.prisma.assessment.update({ where: { id }, data: { archivedAt: null } });
+    return { ok: true };
+  }
+
+  /** Buang ke tong sampah — soft delete. Data pengerjaan/nilai TIDAK tersentuh;
+   *  bisa dipulihkan kapan pun. Penghapusan permanen hanya dari dalam sampah. */
+  async trashAssessment(id: string) {
+    await this.prisma.assessment.findUniqueOrThrow({ where: { id } });
+    await this.prisma.assessment.update({ where: { id }, data: { deletedAt: new Date() } });
+    return { ok: true };
+  }
+
+  async restoreAssessment(id: string) {
+    await this.prisma.assessment.update({ where: { id }, data: { deletedAt: null } });
+    return { ok: true };
+  }
+
+  /** Hapus permanen dari tong sampah — DITOLAK bila masih ada data pengerjaan/nilai.
+   *  Perlindungan berlapis: FK exam_answers/student_answers juga RESTRICT di DB. */
+  async permanentDeleteAssessment(id: string) {
+    const a = await this.prisma.assessment.findUniqueOrThrow({
+      where: { id },
+      include: { _count: { select: { grades: true } } },
+    });
+    if (!a.deletedAt) throw new ConflictException('Hanya asesmen di tong sampah yang bisa dihapus permanen.');
+    const attempts = await this.prisma.examAttempt.count({ where: { exam: { assessmentId: id } } });
+    if (attempts || a._count.grades) {
+      throw new ConflictException(
+        `Asesmen ini masih menyimpan ${attempts} pengerjaan & ${a._count.grades} nilai siswa — ` +
+        'demi perlindungan data, penghapusan permanen ditolak. Biarkan di tong sampah (tidak mengganggu daftar).',
+      );
+    }
+    await this.prisma.exam.deleteMany({ where: { assessmentId: id } });
+    await this.prisma.assessment.delete({ where: { id } });
+    return { ok: true };
   }
 
   async deleteAssessment(id: string, _actorId: string) {

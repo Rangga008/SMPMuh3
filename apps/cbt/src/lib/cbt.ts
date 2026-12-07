@@ -294,6 +294,10 @@ export const loginCbt = (nis: string, password: string) =>
 export const enterExam = (nis: string, code: string, password: string) =>
   pub<CbtSession>('/enter', { method: 'POST', json: { nis, code, password } });
 
+/** Masuk tryout eksternal — tanpa akun: nama + asal sekolah + HP + kode. */
+export const enterTryout = (payload: { code: string; name: string; schoolOrigin?: string | undefined; phone: string }) =>
+  pub<CbtSession>('/tryout/enter', { method: 'POST', json: payload });
+
 export const getSession = (token: string) => pub<CbtSession>(`/session/${token}`);
 export const getPaper = (token: string) => pub<CbtPaper>(`/paper/${token}`);
 export const saveAnswer = (token: string, questionId: string, answer: unknown) =>

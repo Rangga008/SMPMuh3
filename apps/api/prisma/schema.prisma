@@ -1732,6 +1732,8 @@ model Assessment {
   academicYearId String         @map("academic_year_id") @db.Uuid
   name           String // e.g. "ASAS Ganjil 2026" — kini payung periode ujian
   typeCode       String         @map("type_code")
+  archivedAt     DateTime?      @map("archived_at")
+  deletedAt      DateTime?      @map("deleted_at")
   maxScore       Int            @default(100) @map("max_score")
   createdAt      DateTime       @default(now()) @map("created_at")
 
@@ -2173,6 +2175,7 @@ model Exam {
   warnAfter      Int            @default(2) @map("warn_after")  // pelanggaran ke-N → peringatan ke siswa
   blockAfter     Int            @default(4) @map("block_after") // pelanggaran ke-N → sesi diblokir (0 = nonaktif)
   status         ExamStatus     @default(DRAFT)
+  isExternal     Boolean        @default(false) @map("is_external") // tryout calon siswa — tanpa rombel
   createdBy      String?        @map("created_by") @db.Uuid
   createdAt      DateTime       @default(now()) @map("created_at")
   updatedAt      DateTime       @updatedAt @map("updated_at")
@@ -2182,6 +2185,7 @@ model Exam {
   questions  AssessmentQuestion[]
   grades     Grade[]
   attempts   ExamAttempt[]
+  participants ExternalParticipant[]
   credentials ExamCredential[]
   gradeColumns GradeColumn[]
 
@@ -2206,10 +2210,29 @@ model ExamCredential {
 }
 
 /** Satu kali pengerjaan ujian oleh satu siswa — token acak = "kunci" sesi CBT. */
+/** Peserta ujian eksternal (tryout) — calon siswa dari luar sekolah.
+ *  BUKAN siswa terdaftar: identitas mandiri per ujian, nomor HP jadi kunci dedup. */
+model ExternalParticipant {
+  id           String   @id @default(uuid()) @db.Uuid
+  examId       String   @map("exam_id") @db.Uuid
+  name         String
+  schoolOrigin String?  @map("school_origin")
+  phone        String
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  exam     Exam          @relation(fields: [examId], references: [id], onDelete: Cascade)
+  attempts ExamAttempt[]
+
+  @@unique([examId, phone])
+  @@map("external_participants")
+}
+
 model ExamAttempt {
   id           String            @id @default(uuid()) @db.Uuid
   examId       String            @map("exam_id") @db.Uuid
-  studentId    String            @map("student_id") @db.Uuid
+  studentId    String?           @map("student_id") @db.Uuid // null = peserta eksternal (tryout)
+  participantId String?          @map("participant_id") @db.Uuid
   token        String            @unique @default(cuid()) // bearer token sesi siswa
   status       ExamAttemptStatus @default(STARTED)
   startedAt    DateTime          @default(now()) @map("started_at")
@@ -2224,11 +2247,13 @@ model ExamAttempt {
   createdAt    DateTime          @default(now()) @map("created_at")
   updatedAt    DateTime          @updatedAt @map("updated_at")
 
-  exam    Exam         @relation(fields: [examId], references: [id], onDelete: Cascade)
-  student Student      @relation(fields: [studentId], references: [id], onDelete: Cascade)
-  answers ExamAnswer[]
+  exam        Exam                 @relation(fields: [examId], references: [id], onDelete: Cascade)
+  student     Student?             @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  participant ExternalParticipant? @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  answers     ExamAnswer[]
 
   @@unique([examId, studentId])
+  @@unique([examId, participantId])
   @@index([studentId])
   @@map("exam_attempts")
 }

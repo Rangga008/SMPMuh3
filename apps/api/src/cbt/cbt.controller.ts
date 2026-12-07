@@ -25,7 +25,7 @@ import { CbtService } from './cbt.service';
 import {
   AnswerDto,
   CreateExamDto,
-  EnterExamDto,
+  EnterExamDto, TryoutEnterDto,
   LoginCbtDto,
   UpdateExamDto,
   UpdateGradeDto,
@@ -119,6 +119,25 @@ export class CbtController {
   ) {
     const buf = await this.cbt.answersExcel(id, studentId || undefined, u);
     res.setHeader('Content-Disposition', `attachment; filename="rekap-jawaban-${id.slice(0, 8)}.xlsx"`);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.send(buf);
+  }
+
+  @Get('exams/:id/participants')
+  @RequirePermission(PERMISSIONS.CBT_MONITOR)
+  participants(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
+    return this.cbt.examParticipants(id, u);
+  }
+
+  @Get('exams/:id/participants.xlsx')
+  @RequirePermission(PERMISSIONS.CBT_MONITOR)
+  async participantsExcel(
+    @CurrentUser() u: AuthUser,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Res() res: Response,
+  ) {
+    const buf = await this.cbt.participantsExcel(id, u);
+    res.setHeader('Content-Disposition', `attachment; filename="peserta-tryout-${id.slice(0, 8)}.xlsx"`);
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.send(buf);
   }
@@ -260,6 +279,14 @@ export class CbtController {
   @Post('enter')
   enter(@Body() dto: EnterExamDto) {
     return this.cbt.enter(dto);
+  }
+
+  /** Masuk tryout eksternal — publik, tanpa akun: nama + asal sekolah + HP + kode. */
+  @Public()
+  @Throttle({ default: { limit: 300, ttl: 60_000 } })
+  @Post('tryout/enter')
+  enterTryout(@Body() dto: TryoutEnterDto) {
+    return this.cbt.enterTryout(dto);
   }
 
   /** Info sesi untuk halaman persiapan. */

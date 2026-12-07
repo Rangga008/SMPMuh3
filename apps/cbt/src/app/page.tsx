@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { Button, Field, Input, PasswordInput } from '@smpmuh3/ui';
 import { ApiError } from '@/lib/api';
 import { loginCbt } from '@/lib/cbt';
@@ -77,6 +78,12 @@ export default function CbtLoginPage() {
           Kode ujian akan diberikan pengawas di ruang ujian.
         </p>
       </form>
+      <div className="mt-5 border-t border-sand-100 pt-4 text-center">
+        <p className="text-xs text-sand-500">Peserta umum / calon siswa (tryout)?</p>
+        <Link href="/tryout" className="mt-1 inline-block rounded-xl bg-accent-100 px-4 py-2 text-sm font-bold text-accent-800 transition hover:bg-accent-200">
+          📝 Kerjakan Tryout Tanpa Akun →
+        </Link>
+      </div>
     </ExamShell>
   );
 }

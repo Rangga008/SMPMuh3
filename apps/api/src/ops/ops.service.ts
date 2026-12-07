@@ -1232,6 +1232,7 @@ export class OpsService {
     const scale = exam.assessment.maxScore || 100;
     let synced = 0;
     for (const a of attempts) {
+      if (!a.studentId) continue; // peserta eksternal — tidak masuk buku nilai
       if (a.score == null || a.maxScore == null || a.maxScore <= 0) continue;
       const gradeScore = Math.round((a.score / a.maxScore) * scale);
       // Nilai menempel ke UJIAN (model baru) — assessmentId ikut diisi agar

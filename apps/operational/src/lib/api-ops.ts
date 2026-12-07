@@ -552,6 +552,8 @@ export interface ExamView {
   questions?: AssessmentQuestion[];
   startAt: string; endAt: string; durationMin: number;
   shuffle: boolean; showScore: boolean; createdAt: string;
+  /** Ujian eksternal (tryout) — peserta mendaftar mandiri, tanpa rombel. */
+  isExternal?: boolean;
   /** Proteksi: pelanggaran ke-N → peringatan; ke-M → sesi diblokir. */
   warnAfter?: number; blockAfter?: number;
   assessment: {
@@ -572,7 +574,7 @@ export const listExams = (academicYearId?: string) =>
   req<ExamView[]>(`/cbt/exams${academicYearId ? `?academicYearId=${academicYearId}` : ''}`);
 export const createExam = (dto: {
   assessmentId: string; subjectId?: string | undefined; gradeLevel?: number | undefined;
-  classIds: string[]; startAt: string; endAt: string;
+  classIds?: string[]; isExternal?: boolean | undefined; startAt: string; endAt: string;
   durationMin: number; title?: string | undefined; instructions?: string | undefined;
   shuffle?: boolean | undefined; showScore?: boolean | undefined;
 }) => req<ExamView>('/cbt/exams', { method: 'POST', json: dto });
@@ -583,7 +585,16 @@ export const updateExam = (id: string, dto: Partial<{
   warnAfter: number; blockAfter: number;
   subjectId: string | null; gradeLevel: number | null;
   status: 'DRAFT' | 'OPEN' | 'CLOSED';
+  isExternal: boolean;
 }>) => req<ExamView>(`/cbt/exams/${id}`, { method: 'PATCH', json: dto });
+
+export interface ExamParticipant {
+  id: string; name: string; schoolOrigin: string | null; phone: string; createdAt: string;
+  attempt: { status: string; score: number | null; maxScore: number | null; submittedAt: string | null; violations: number } | null;
+}
+export const examParticipants = (examId: string) => req<ExamParticipant[]>(`/cbt/exams/${examId}/participants`);
+export const downloadParticipantsXlsx = (examId: string) =>
+  downloadFile(`/cbt/exams/${examId}/participants.xlsx`, 'peserta-tryout.xlsx');
 export const regenerateExamCode = (id: string) =>
   req<{ id: string; code: string }>(`/cbt/exams/${id}/regenerate-code`, { method: 'POST' });
 export const deleteExam = (id: string) => req(`/cbt/exams/${id}`, { method: 'DELETE' });

@@ -343,11 +343,15 @@ export class CbtService implements OnModuleInit, OnModuleDestroy {
       select: { id: true, name: true, academicYearId: true, subjectId: true },
     });
     if (!assessment) throw new NotFoundException('Asesmen tidak ditemukan.');
+    const classIds = dto.classIds ?? [];
+    if (!dto.isExternal && !classIds.length) {
+      throw new BadRequestException('Pilih minimal satu rombel — atau tandai sebagai ujian eksternal (tryout).');
+    }
     const classes = await this.prisma.class.findMany({
-      where: { id: { in: dto.classIds }, academicYearId: assessment.academicYearId },
+      where: { id: { in: classIds }, academicYearId: assessment.academicYearId },
       select: { id: true, gradeLevel: true },
     });
-    if (classes.length !== dto.classIds.length) {
+    if (classes.length !== classIds.length) {
       throw new BadRequestException('Ada kelas yang tidak dikenal / beda tahun ajaran dengan asesmen.');
     }
     const subjectId = dto.subjectId ?? assessment.subjectId ?? null;
@@ -366,7 +370,7 @@ export class CbtService implements OnModuleInit, OnModuleDestroy {
         subjectId,
         gradeLevel,
         academicYearId: assessment.academicYearId,
-        classIds: dto.classIds,
+        classIds,
         startAt: start,
         endAt: end,
         durationMin: dto.durationMin,
@@ -375,6 +379,7 @@ export class CbtService implements OnModuleInit, OnModuleDestroy {
         warnAfter: dto.warnAfter ?? 2,
         blockAfter: dto.blockAfter ?? 4,
         createdBy: actorId,
+        isExternal: dto.isExternal ?? false,
       },
       include: { subject: { select: { name: true } }, assessment: { select: { name: true } } },
     });
@@ -398,6 +403,7 @@ export class CbtService implements OnModuleInit, OnModuleDestroy {
         attempts: {
           include: {
             student: { select: { id: true, name: true, nis: true } },
+            participant: { select: { id: true, name: true } },
           },
           orderBy: { startedAt: 'asc' },
         },
@@ -406,7 +412,7 @@ export class CbtService implements OnModuleInit, OnModuleDestroy {
     if (!exam) throw new NotFoundException('Ujian tidak ditemukan.');
     // Nama rombel per siswa (enrollment tahun ajaran ujian).
     const enrolls = await this.prisma.enrollment.findMany({
-      where: { academicYearId: exam.academicYearId, studentId: { in: exam.attempts.map((a) => a.studentId) } },
+      where: { academicYearId: exam.academicYearId, studentId: { in: exam.attempts.map((a) => a.studentId).filter((x): x is string => !!x) } },
       include: { class: { select: { name: true } } },
     });
     const clsOf = new Map(enrolls.map((e) => [e.studentId, e.class.name]));
@@ -434,7 +440,9 @@ export class CbtService implements OnModuleInit, OnModuleDestroy {
       attempts: exam.attempts.map((a) => ({
         ...a,
         token: undefined,
-        student: { ...a.student, className: clsOf.get(a.studentId) ?? '—' },
+        student: a.student
+          ? { ...a.student, className: clsOf.get(a.studentId ?? '') ?? '—' }
+          : { id: a.participantId ?? '', name: (a as { participant?: { name?: string } | null }).participant?.name ?? 'Peserta Eksternal', nis: null, className: 'Eksternal' },
       })),
     };
   }
@@ -464,6 +472,7 @@ export class CbtService implements OnModuleInit, OnModuleDestroy {
         ...(dto.shuffle !== undefined ? { shuffle: dto.shuffle } : {}),
         ...(dto.showScore !== undefined ? { showScore: dto.showScore } : {}),
         ...(dto.status !== undefined ? { status: dto.status } : {}),
+        ...(dto.isExternal !== undefined ? { isExternal: dto.isExternal } : {}),
         warnAfter,
         blockAfter,
       },
@@ -854,6 +863,63 @@ export class CbtService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Ambil sesi untuk halaman persiapan — tanpa membuat attempt baru. */
+  /** Masuk tryout eksternal — tanpa akun: nama + asal sekolah + HP + kode.
+   *  Peserta dicatat sebagai calon siswa (bukan student), dedup per nomor HP. */
+  async enterTryout(dto: { code: string; name: string; schoolOrigin?: string; phone: string }) {
+    const code = dto.code.trim().toUpperCase();
+    const exam = await this.prisma.exam.findUnique({
+      where: { code },
+      include: {
+        subject: { select: { name: true } },
+        assessment: { include: { subject: { select: { name: true } } } },
+      },
+    });
+    if (!exam || !exam.isExternal) throw new NotFoundException('Kode tryout tidak dikenal.');
+    if (exam.status === 'DRAFT') throw new ForbiddenException('Tryout belum dibuka.');
+    if (exam.status === 'CLOSED') throw new ForbiddenException('Tryout sudah ditutup.');
+    const now = new Date();
+    const fmt = (d: Date) => d.toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' });
+    if (now < exam.startAt) throw new ForbiddenException(`Tryout baru dimulai ${fmt(exam.startAt)} WIB.`);
+    if (now > exam.endAt) throw new ForbiddenException('Waktu tryout sudah berakhir.');
+
+    const name = dto.name.trim();
+    const phone = dto.phone.trim();
+    if (!name || !phone) throw new BadRequestException('Nama dan nomor HP wajib diisi.');
+    const participant = await this.prisma.externalParticipant.upsert({
+      where: { examId_phone: { examId: exam.id, phone } },
+      update: { name, schoolOrigin: dto.schoolOrigin?.trim() || null },
+      create: { examId: exam.id, name, schoolOrigin: dto.schoolOrigin?.trim() || null, phone },
+    });
+
+    const key = { examId_participantId: { examId: exam.id, participantId: participant.id } };
+    const attempt = await this.prisma.examAttempt.findUnique({ where: key });
+    if (attempt?.status === 'SUBMITTED') {
+      throw new ConflictException('Kamu sudah menyelesaikan tryout ini.');
+    }
+    if (attempt?.status === 'BLOCKED') {
+      throw new ForbiddenException('Sesi tryoutmu diblokir proteksi — hubungi pengawas.');
+    }
+    if (!attempt) {
+      const deadline = new Date(
+        Math.min(now.getTime() + exam.durationMin * 60_000, exam.endAt.getTime()),
+      );
+      await this.prisma.examAttempt
+        .create({ data: { examId: exam.id, participantId: participant.id, deadline } })
+        .catch((e: unknown) => {
+          if ((e as { code?: string }).code !== 'P2002') throw e;
+        });
+    }
+    const fresh = await this.prisma.examAttempt.update({
+      where: key,
+      data: { enterCount: { increment: 1 } },
+    });
+    return this.buildSession(
+      fresh, exam,
+      { name: participant.name, nis: null },
+      participant.schoolOrigin ?? 'Peserta Eksternal',
+    );
+  }
+
   async sessionByToken(token: string) {
     // Satu query — endpoint ini dipoll tiap 15 dtk oleh setiap siswa yang
     // mengerjakan (100+ siswa = ~7 req/s berkelanjutan), jadi tiga query
@@ -869,12 +935,23 @@ export class CbtService implements OnModuleInit, OnModuleDestroy {
             },
           },
         },
+        participant: true,
       },
     });
     if (!attempt) throw new NotFoundException('Sesi ujian tidak ditemukan — masuk ulang dengan NIS & kode.');
-    const enroll = attempt.student.enrollments.find((e) => e.academicYearId === attempt.exam.academicYearId)
-      ?? attempt.student.enrollments[0];
-    return this.buildSession(attempt, attempt.exam, attempt.student, enroll?.class.name ?? '—');
+    if (attempt.student) {
+      const enroll = attempt.student.enrollments.find((e) => e.academicYearId === attempt.exam.academicYearId)
+        ?? attempt.student.enrollments[0];
+      return this.buildSession(attempt, attempt.exam, attempt.student, enroll?.class.name ?? '—');
+    }
+    if (attempt.participant) {
+      return this.buildSession(
+        attempt, attempt.exam,
+        { name: attempt.participant.name, nis: null },
+        attempt.participant.schoolOrigin ?? 'Peserta Eksternal',
+      );
+    }
+    throw new NotFoundException('Sesi tidak memiliki peserta.');
   }
 
   private async attemptOrThrow(token: string) {
@@ -1174,7 +1251,9 @@ export class CbtService implements OnModuleInit, OnModuleDestroy {
             updated_at = now()
         `;
         // Salin ke StudentAnswer → analisis butir & input manual tetap terpusat.
+        // Peserta eksternal tidak punya student — jawaban cukup di exam_answers.
         const studentId = attempt.studentId;
+        if (studentId) {
         await tx.$executeRaw`
           INSERT INTO student_answers (id, question_id, student_id, answer, is_correct, score, created_at, updated_at)
           SELECT gen_random_uuid(), (r->>'qid')::uuid, ${studentId}::uuid, r->'answer',
@@ -1186,17 +1265,21 @@ export class CbtService implements OnModuleInit, OnModuleDestroy {
             score = EXCLUDED.score,
             updated_at = now()
         `;
+        }
       }
-      // Skala ke maxScore asesmen → masuk buku nilai (Grade).
+      // Skala ke maxScore asesmen → masuk buku nilai (Grade) — hanya siswa
+      // terdaftar; peserta eksternal dinilai di attempt saja (tidak masuk ledger).
       const scale = attempt.exam.assessment.maxScore || 100;
       const gradeScore = maxScore > 0 ? Math.round((score / maxScore) * scale) : 0;
-      await tx.grade.upsert({
-        where: {
-          examId_studentId: { examId: attempt.examId, studentId: attempt.studentId },
-        },
-        update: { score: gradeScore, assessmentId: attempt.exam.assessmentId },
-        create: { examId: attempt.examId, assessmentId: attempt.exam.assessmentId, studentId: attempt.studentId, score: gradeScore },
-      });
+      if (attempt.studentId) {
+        await tx.grade.upsert({
+          where: {
+            examId_studentId: { examId: attempt.examId, studentId: attempt.studentId },
+          },
+          update: { score: gradeScore, assessmentId: attempt.exam.assessmentId },
+          create: { examId: attempt.examId, assessmentId: attempt.exam.assessmentId, studentId: attempt.studentId, score: gradeScore },
+        });
+      }
       await tx.examAttempt.update({
         where: { id: attemptId },
         data: { status: 'SUBMITTED', submittedAt: new Date(), submitKind: kind, score, maxScore },
@@ -1321,6 +1404,39 @@ export class CbtService implements OnModuleInit, OnModuleDestroy {
   /** Rekap nilai per rombel — semua siswa terdaftar + skor & nilai ledger. */
   async results(examId: string, classId: string | undefined, user: AuthUser) {
     const exam = await this.scopeOk(user, examId, false);
+    // Ujian eksternal: peserta bukan siswa — bangun pseudo-rombel dari partisipan
+    // agar seluruh UI hasil (tabel, Excel, jawaban per butir) tetap bekerja.
+    if (exam.isExternal) {
+      const participants = await this.prisma.externalParticipant.findMany({
+        where: { examId },
+        include: { attempts: true },
+        orderBy: { name: 'asc' },
+      });
+      const scaleExt = exam.assessment.maxScore || 100;
+      return {
+        exam: { id: exam.id, title: exam.title, assessmentId: exam.assessmentId, maxScore: participants.reduce((m, p) => Math.max(m, p.attempts[0]?.maxScore ?? 0), 0) },
+        classes: [{
+          classId: 'external',
+          className: 'Peserta Eksternal',
+          gradeLevel: 0,
+          students: participants.map((pt) => {
+            const a = pt.attempts[0];
+            return {
+              studentId: pt.id,
+              nis: null,
+              name: pt.name,
+              status: a?.status ?? 'NONE',
+              score: a?.score ?? null,
+              maxScore: a?.maxScore ?? null,
+              gradeScore: a?.status === 'SUBMITTED' && a.score != null && a.maxScore ? Math.round((a.score / a.maxScore) * scaleExt) : null,
+              submittedAt: a?.submittedAt ?? null,
+              schoolOrigin: pt.schoolOrigin,
+              phone: pt.phone,
+            };
+          }),
+        }],
+      };
+    }
     const { classes, enrollments } = await this.examClasses(exam);
     const classIds = classId ? [classId] : classes.map((c) => c.id);
     const attempts = await this.prisma.examAttempt.findMany({
@@ -1464,12 +1580,19 @@ export class CbtService implements OnModuleInit, OnModuleDestroy {
   /** Detail jawaban per butir untuk satu siswa — untuk modal "lihat jawaban" di Hasil & Analisis. */
   async examAnswerDetail(examId: string, studentId: string, user: AuthUser) {
     await this.scopeOk(user, examId, false);
-    const student = await this.prisma.student.findUniqueOrThrow({
+    let student: { id: string; name: string; nisn: string | null } | null = await this.prisma.student.findUnique({
       where: { id: studentId },
       select: { id: true, name: true, nisn: true },
     });
+    if (!student) {
+      const pt = await this.prisma.externalParticipant.findUniqueOrThrow({
+        where: { id: studentId },
+        select: { id: true, name: true },
+      });
+      student = { id: pt.id, name: pt.name, nisn: null };
+    }
     const attempt = await this.prisma.examAttempt.findFirst({
-      where: { examId, studentId },
+      where: { examId, OR: [{ studentId }, { participantId: studentId }] },
       include: { answers: true },
     });
     const questions = await this.prisma.assessmentQuestion.findMany({
@@ -1555,6 +1678,25 @@ export class CbtService implements OnModuleInit, OnModuleDestroy {
         where: { examId },
         include: { answers: true },
       });
+      if (exam.isExternal) {
+        const parts = await this.prisma.externalParticipant.findMany({ where: { examId }, orderBy: { name: 'asc' } });
+        const byPart = new Map(attempts.filter((a) => a.participantId).map((a) => [a.participantId as string, a]));
+        const head = ['Asal Sekolah', 'No. HP', 'Nama', ...questions.map((q) => `S${q.number}`), 'Total', 'Skor Maks'];
+        const rows: (string | number)[][] = [head];
+        for (const pt of parts) {
+          const att = byPart.get(pt.id);
+          const ansByQ = new Map((att?.answers ?? []).map((a) => [a.questionId, a]));
+          rows.push([
+            pt.schoolOrigin ?? '', pt.phone, pt.name,
+            ...questions.map((q) => ansByQ.get(q.id)?.score ?? (att ? 0 : '')),
+            att?.score ?? '', att?.maxScore ?? '',
+          ]);
+        }
+        const ws = XLSX.utils.aoa_to_sheet(rows);
+        ws['!cols'] = [{ wch: 22 }, { wch: 14 }, { wch: 26 }, ...questions.map(() => ({ wch: 5 })), { wch: 8 }, { wch: 9 }];
+        XLSX.utils.book_append_sheet(wb, ws, 'Skor per Butir');
+        return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+      }
       const byStudent = new Map(attempts.map((a) => [a.studentId, a]));
       const students = await this.prisma.student.findMany({
         where: { id: { in: enrollments.map((e) => e.studentId) } },
@@ -1603,6 +1745,40 @@ export class CbtService implements OnModuleInit, OnModuleDestroy {
       ws2['!cols'] = [{ wch: 9 }, { wch: 12 }, { wch: 28 }, ...questions.map(() => ({ wch: 6 }))];
       XLSX.utils.book_append_sheet(wb, ws2, 'Jawaban per Butir');
     }
+    return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+  }
+
+  /** Daftar peserta eksternal + status pengerjaan — untuk tab peserta di OP. */
+  async examParticipants(examId: string, user: AuthUser) {
+    await this.scopeOk(user, examId, false);
+    const parts = await this.prisma.externalParticipant.findMany({
+      where: { examId },
+      include: { attempts: { select: { status: true, score: true, maxScore: true, submittedAt: true, violations: true } } },
+      orderBy: { name: 'asc' },
+    });
+    return parts.map((pt) => ({
+      id: pt.id, name: pt.name, schoolOrigin: pt.schoolOrigin, phone: pt.phone,
+      createdAt: pt.createdAt,
+      attempt: pt.attempts[0] ?? null,
+    }));
+  }
+
+  /** Export Excel daftar peserta eksternal (data calon siswa). */
+  async participantsExcel(examId: string, user: AuthUser): Promise<Buffer> {
+    const rows = await this.examParticipants(examId, user);
+    const data: (string | number)[][] = [
+      ['No', 'Nama', 'Asal Sekolah', 'No. HP', 'Status', 'Skor', 'Skor Maks', 'Dikumpulkan'],
+      ...rows.map((r, i) => [
+        i + 1, r.name, r.schoolOrigin ?? '', r.phone,
+        r.attempt ? (r.attempt.status === 'SUBMITTED' ? 'Selesai' : r.attempt.status === 'BLOCKED' ? 'Diblokir' : 'Mengerjakan') : 'Terdaftar',
+        r.attempt?.score ?? '', r.attempt?.maxScore ?? '',
+        r.attempt?.submittedAt ? new Date(r.attempt.submittedAt).toLocaleString('id-ID') : '',
+      ]),
+    ];
+    const ws = XLSX.utils.aoa_to_sheet(data);
+    ws['!cols'] = [{ wch: 5 }, { wch: 28 }, { wch: 22 }, { wch: 15 }, { wch: 12 }, { wch: 7 }, { wch: 9 }, { wch: 20 }];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Peserta Tryout');
     return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
   }
 

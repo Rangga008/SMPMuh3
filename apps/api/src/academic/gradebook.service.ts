@@ -452,6 +452,7 @@ export class GradebookService {
     };
     for (const g of grades) push(g.studentId, g.score);
     for (const a of attempts) {
+      if (!a.studentId) continue; // peserta eksternal — tidak masuk ledger
       if (a.score == null || !a.maxScore) continue;
       push(a.studentId, Math.round((a.score / a.maxScore) * scale));
     }

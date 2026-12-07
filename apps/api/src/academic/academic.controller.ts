@@ -699,8 +699,9 @@ export class AcademicController {
   assessments(
     @Query('academicYearId') academicYearId?: string,
     @Query('classId') classId?: string,
+    @Query('bin') bin?: string,
   ) {
-    return this.academic.listAssessments(academicYearId, classId);
+    return this.academic.listAssessments(academicYearId, classId, bin);
   }
 
   @Post('assessments')
@@ -732,10 +733,34 @@ export class AcademicController {
     return this.academic.updateAssessment(id, dto, u.id);
   }
 
+  @Patch('assessments/:id/archive')
+  @RequirePermission(M)
+  archiveAssessment(@Param('id', ParseUUIDPipe) id: string) {
+    return this.academic.archiveAssessment(id);
+  }
+
+  @Patch('assessments/:id/unarchive')
+  @RequirePermission(M)
+  unarchiveAssessment(@Param('id', ParseUUIDPipe) id: string) {
+    return this.academic.unarchiveAssessment(id);
+  }
+
+  @Patch('assessments/:id/restore')
+  @RequirePermission(M)
+  restoreAssessment(@Param('id', ParseUUIDPipe) id: string) {
+    return this.academic.restoreAssessment(id);
+  }
+
+  @Delete('assessments/:id/permanent')
+  @RequirePermission(M)
+  permanentDeleteAssessment(@Param('id', ParseUUIDPipe) id: string) {
+    return this.academic.permanentDeleteAssessment(id);
+  }
+
   @Delete('assessments/:id')
   @RequirePermission(M)
   deleteAssessment(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) {
-    return this.academic.deleteAssessment(id, u.id);
+    return this.academic.trashAssessment(id);
   }
 
   @Post('assessments/:id/grades')

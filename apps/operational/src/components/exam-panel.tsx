@@ -8,6 +8,7 @@ import { PageTitle, Widget } from '@/components/widgets';
 import { DataTable } from '@/components/data-table';
 import { RowBtn, rowActionClasses } from '@/components/row-btn';
 import { useConfirm } from '@/components/confirm-dialog';
+import { useExportModal } from '@/components/export-modal';
 import { usePermission } from '@/lib/use-permission';
 import { PERMISSIONS } from '@smpmuh3/types';
 import { ApiError, downloadFile, listClasses, type ClassView } from '@/lib/api';
@@ -17,6 +18,7 @@ import {
   updateExam, updateExamGrade, unblockAttempt, forceSubmitAttempt, resetAttempt,
   type ExamQuestion, type ExamView, type ItemAnalysis, type MonitorClass,
   examAnswerDetail, downloadAnswersXlsx, type AnswerDetailItem,
+  examParticipants, downloadParticipantsXlsx, type ExamParticipant,
 } from '@/lib/api-ops';
 
 const STATUS: Record<ExamView['status'], { label: string; tone: 'neutral' | 'primary' | 'danger' }> = {
@@ -49,6 +51,7 @@ export function ExamPanel({ id, embedded = false }: { id: string; embedded?: boo
   const [monitor, setMonitor] = useState<{ examId: string; classes: MonitorClass[] } | null>(null);
   const [results, setResults] = useState<Awaited<ReturnType<typeof examResults>> | null>(null);
   const [ansDetail, setAnsDetail] = useState<{ name: string; data: Awaited<ReturnType<typeof examAnswerDetail>> } | null>(null);
+  const [participants, setParticipants] = useState<ExamParticipant[] | null>(null);
   const [ansLoading, setAnsLoading] = useState(false);
   const [xlsxMenu, setXlsxMenu] = useState(false);
   const [xlsxStudent, setXlsxStudent] = useState('');
@@ -93,6 +96,7 @@ export function ExamPanel({ id, embedded = false }: { id: string; embedded?: boo
   const canManage = usePermission(PERMISSIONS.ACADEMIC_MANAGE);
   const canMonitor = usePermission(PERMISSIONS.CBT_MONITOR);
   const { confirm, dialog } = useConfirm();
+  const { openExport, exportModal } = useExportModal();
 
   const examManage = canManage || exam?.canManage === true;
   const clsName = useCallback((cid: string) => classes.find((c) => c.id === cid)?.name ?? '—', [classes]);
@@ -189,8 +193,9 @@ export function ExamPanel({ id, embedded = false }: { id: string; embedded?: boo
     if (!exam) return;
     const f = new FormData(e.currentTarget);
     const classIds = classes.filter((c) => f.get(`cls-${c.id}`)).map((c) => c.id);
+    const isExternal = f.get('isExternal') === 'on';
     setModalErr(null);
-    if (!classIds.length) { setModalErr('Pilih minimal satu rombel peserta.'); return; }
+    if (!isExternal && !classIds.length) { setModalErr('Pilih minimal satu rombel peserta — atau tandai sebagai tryout eksternal.'); return; }
     setBusy(true);
     try {
       await updateExam(exam.id, {
@@ -204,6 +209,8 @@ export function ExamPanel({ id, embedded = false }: { id: string; embedded?: boo
         showScore: f.get('showScore') === 'on',
         warnAfter: Math.max(0, Number(f.get('warnAfter')) || 0),
         blockAfter: Math.max(0, Number(f.get('blockAfter')) || 0),
+        isExternal,
+        ...(isExternal ? { classIds: [] } : {}),
       });
       setModal(false); flash('Ujian diperbarui.'); load();
     } catch (e2) { setModalErr(e2 instanceof ApiError ? e2.message : 'Gagal menyimpan.'); }
@@ -213,6 +220,12 @@ export function ExamPanel({ id, embedded = false }: { id: string; embedded?: boo
   // ---------- Soal ----------
   // Pengelolaan soal (import/edit/hapus/bacaan/gambar) disatukan di halaman
   // Bank Asesmen — ujian hanya menampilkan pratinjau & tautan ke sana.
+
+    // Peserta eksternal — dimuat bila ujian ditandai tryout.
+  useEffect(() => {
+    if (!exam?.isExternal) { setParticipants(null); return; }
+    examParticipants(exam.id).then(setParticipants).catch(() => setParticipants([]));
+  }, [exam?.id, exam?.isExternal]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---------- Hasil ----------
   const saveGrade = async () => {
@@ -375,6 +388,54 @@ export function ExamPanel({ id, embedded = false }: { id: string; embedded?: boo
           {/* ---------- HASIL ---------- */}
           {tab === 'hasil' && (
             <div className="space-y-4">
+              {exam.isExternal ? (
+                <Widget title={`Peserta Tryout — Data Calon Siswa (${participants?.length ?? 0})`}
+                  subtitle="Terkumpul otomatis saat peserta masuk — bahan follow-up PPDB."
+                  action={
+                    <Button size="sm" variant="outline" disabled={!participants?.length}
+                      onClick={() => openExport({
+                        title: 'Unduh Data Peserta Tryout',
+                        description: 'Data calon siswa yang mengerjakan tryout ini.',
+                        items: [
+                          <span key="a">Kolom: nama, asal sekolah, nomor HP, status, skor, waktu kumpul</span>,
+                          <span key="b"><b>{participants?.length ?? 0} peserta</b> terdaftar pada ujian ini</span>,
+                        ],
+                        onConfirm: () => downloadParticipantsXlsx(exam.id).catch((e) => err(e, 'Gagal mengunduh.')),
+                      })}>
+                      ⬇ Excel Peserta
+                    </Button>
+                  }>
+                  {!participants ? <p className="p-5 text-sm text-sand-400">Memuat…</p> : participants.length === 0 ? (
+                    <p className="p-5 text-sm text-sand-400">Belum ada peserta masuk — bagikan kode ujian ke calon peserta.</p>
+                  ) : (
+                    <DataTable head={['Nama', 'Asal Sekolah', 'No. HP', 'Status', 'Skor', '']}>
+                      {participants.map((pt) => (
+                        <tr key={pt.id}>
+                          <td className="px-5 py-2.5 font-medium text-sand-900">
+                            {pt.attempt ? (
+                              <button type="button" className="text-left font-medium text-primary-700 underline decoration-dotted underline-offset-2 hover:text-primary-900"
+                                onClick={() => openAnswers(pt.id, pt.name)}>
+                                {pt.name}
+                              </button>
+                            ) : pt.name}
+                          </td>
+                          <td className="px-5 py-2.5 text-xs text-sand-600">{pt.schoolOrigin ?? '—'}</td>
+                          <td className="px-5 py-2.5 text-xs text-sand-600">{pt.phone}</td>
+                          <td className="px-5 py-2.5">
+                            <Badge tone={pt.attempt?.status === 'SUBMITTED' ? 'primary' : pt.attempt ? 'accent' : 'neutral'}>
+                              {pt.attempt ? (pt.attempt.status === 'SUBMITTED' ? 'Selesai' : pt.attempt.status === 'BLOCKED' ? 'Diblokir' : 'Mengerjakan') : 'Terdaftar'}
+                            </Badge>
+                          </td>
+                          <td className="px-5 py-2.5 text-xs font-bold text-sand-800">
+                            {pt.attempt?.status === 'SUBMITTED' ? `${pt.attempt.score ?? 0}/${pt.attempt.maxScore ?? 0}` : '—'}
+                          </td>
+                          <td className="px-5 py-2.5" />
+                        </tr>
+                      ))}
+                    </DataTable>
+                  )}
+                </Widget>
+              ) : null}
               <Widget title="Rekap Nilai per Jenjang & Rombel"
                 action={
                   <div className="flex items-center gap-2">
@@ -518,6 +579,15 @@ export function ExamPanel({ id, embedded = false }: { id: string; embedded?: boo
           <form onSubmit={save} className="space-y-4">
             {modalErr ? <p className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{modalErr}</p> : null}
             <Field label="Judul Ujian"><Input name="title" defaultValue={exam.title} /></Field>
+            <label className="flex items-start gap-2.5 rounded-xl border border-accent-200 bg-accent-50 px-3.5 py-2.5">
+              <input type="checkbox" name="isExternal" defaultChecked={exam.isExternal ?? false} className="mt-0.5"
+                onChange={(e) => document.getElementById('rombel-wrap')?.classList.toggle('hidden', e.target.checked)} />
+              <span className="text-xs">
+                <b className="text-accent-900">Ujian eksternal / tryout</b> — peserta umum (calon siswa) masuk tanpa akun:
+                cukup nama, asal sekolah, no. HP &amp; kode. Tidak memakai rombel; data peserta terkumpul sebagai data calon siswa.
+              </span>
+            </label>
+            <div id="rombel-wrap" className={exam.isExternal ? 'hidden' : ''}>
             <Field label="Rombel Peserta">
               <div className="flex flex-wrap gap-2 rounded-xl border border-sand-200 p-3">
                 {classes.map((c) => (
@@ -527,6 +597,7 @@ export function ExamPanel({ id, embedded = false }: { id: string; embedded?: boo
                 ))}
               </div>
             </Field>
+            </div>
             <div className="grid grid-cols-3 gap-3">
               <Field label="Mulai"><Input name="startAt" type="datetime-local" defaultValue={toLocalInput(exam.startAt)} required /></Field>
               <Field label="Selesai"><Input name="endAt" type="datetime-local" defaultValue={toLocalInput(exam.endAt)} required /></Field>
@@ -653,6 +724,7 @@ export function ExamPanel({ id, embedded = false }: { id: string; embedded?: boo
           </div>
         </div>
       </Modal>
+      {exportModal}
       {dialog}
     </>
   );

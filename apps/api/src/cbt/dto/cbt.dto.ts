@@ -31,11 +31,16 @@ export class CreateExamDto {
   @Max(12)
   gradeLevel?: number;
 
-  /** Kelas yang boleh ikut — minimal satu. */
+  /** Kelas yang boleh ikut — minimal satu untuk ujian internal; kosong untuk eksternal. */
+  @IsOptional()
   @IsArray()
-  @ArrayMinSize(1)
   @IsUUID('4', { each: true })
-  classIds!: string[];
+  classIds?: string[];
+
+  /** Ujian eksternal (tryout) — peserta mendaftar mandiri tanpa akun siswa. */
+  @IsOptional()
+  @IsBoolean()
+  isExternal?: boolean;
 
   @IsDateString()
   startAt!: string;
@@ -80,6 +85,10 @@ export class CreateExamDto {
 }
 
 export class UpdateExamDto {
+  @IsOptional()
+  @IsBoolean()
+  isExternal?: boolean;
+
   @IsOptional()
   @IsString()
   @MaxLength(120)
@@ -174,6 +183,26 @@ export class EnterExamDto {
   @IsString()
   @IsNotEmpty()
   password!: string;
+}
+
+/** Masuk tryout eksternal — tanpa akun siswa. */
+export class TryoutEnterDto {
+  @IsString()
+  @MaxLength(16)
+  code!: string;
+
+  @IsString()
+  @MaxLength(120)
+  name!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  schoolOrigin?: string;
+
+  @IsString()
+  @MaxLength(30)
+  phone!: string;
 }
 
 export class AnswerDto {

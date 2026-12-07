@@ -11,6 +11,7 @@ import {
   deleteAssessment,
   listAcademicYears,
   listAssessments,
+  archiveAssessment, unarchiveAssessment, restoreAssessment, permanentDeleteAssessment,
   listClasses,
   listSubjects,
   updateAssessment,
@@ -54,6 +55,30 @@ export default function AsesmenPage() {
   const [showNew, setShowNew] = useState(false);
   const [editing, setEditing] = useState<AssessmentView | null>(null);
   const [confirmDel, setConfirmDel] = useState<AssessmentView | null>(null);
+  const [bin, setBin] = useState<'active' | 'archived' | 'trash'>('active');
+  const { confirm, dialog } = useConfirm();
+
+  /** Aksi lifecycle asesmen — semua menjaga data pengerjaan tetap utuh. */
+  async function lifecycle(a: AssessmentView, action: 'archive' | 'unarchive' | 'restore' | 'permanent') {
+    const labels = {
+      archive: ['Arsipkan asesmen ini?', 'Hilang dari daftar utama ke kumpulan Arsip — semua data nilai & pengerjaan tetap utuh dan bisa diaktifkan lagi.'],
+      unarchive: ['Aktifkan kembali?', 'Asesmen kembali tampil di daftar utama.'],
+      restore: ['Pulihkan dari sampah?', 'Asesmen kembali ke daftar (sebagai arsip nonaktif — aktifkan bila perlu).'],
+      permanent: ['HAPUS PERMANEN?', 'Tidak bisa dibatalkan. DITOLAK server bila masih ada pengerjaan/nilai siswa.'],
+    } as const;
+    const [title, body] = labels[action];
+    if (!(await confirm({ title: `${title} — ${a.name}`, body, confirmLabel: action === 'permanent' ? 'Ya, hapus permanen' : action === 'archive' ? 'Ya, arsipkan' : 'Ya, lanjutkan' }))) return;
+    try {
+      if (action === 'archive') await archiveAssessment(a.id);
+      else if (action === 'unarchive') await unarchiveAssessment(a.id);
+      else if (action === 'restore') await restoreAssessment(a.id);
+      else await permanentDeleteAssessment(a.id);
+      setNotice({ archive: 'Diarsipkan.', unarchive: 'Diaktifkan kembali.', restore: 'Dipulihkan.', permanent: 'Dihapus permanen.' }[action]);
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Aksi gagal.');
+    }
+  }
 
   // Tipe ujian dinamis — dikelola kurikulum (TO/ASAT/dst bisa ditambah).
   const [examTypes, setExamTypes] = useState<ExamTypeView[]>([]);
@@ -91,8 +116,8 @@ export default function AsesmenPage() {
 
   const refresh = useCallback(async () => {
     if (!yearId) return;
-    setItems(await listAssessments(yearId));
-  }, [yearId]);
+    setItems(await listAssessments(yearId, undefined, bin === 'active' ? undefined : bin));
+  }, [yearId, bin]);
 
   useEffect(() => {
     void refresh();
@@ -142,8 +167,8 @@ export default function AsesmenPage() {
 
   // Alur bertingkat: pilih tipe → pilih jenjang → baru daftar asesmen.
   // Filter mapel/cari berlaku sebagai pintas — mengisi keduanya menampilkan daftar langsung.
-  const stepType = !fTypeFilter && !search && !fSubject;
-  const stepGrade = !!fTypeFilter && !fJenjang && !search && !fSubject;
+  const stepType = bin === 'active' && !fTypeFilter && !search && !fSubject;
+  const stepGrade = bin === 'active' && !!fTypeFilter && !fJenjang && !search && !fSubject;
   const countOf = (pred: (a: AssessmentView) => boolean) => items.filter(pred).length;
   const gradeOf = (a: AssessmentView) => String(a.exams?.[0]?.gradeLevel ?? a.class?.gradeLevel ?? '');
   const subjectNames = useMemo(() => [...new Set(items.map((a) => a.subject?.name).filter((s): s is string => !!s))].sort(), [items]);
@@ -184,7 +209,7 @@ export default function AsesmenPage() {
     setError(null);
     try {
       await deleteAssessment(confirmDel.id);
-      setNotice(`Asesmen "${confirmDel.name}" dihapus.`);
+      setNotice(`Asesmen "${confirmDel.name}" dipindahkan ke Tong Sampah — data tetap utuh & bisa dipulihkan.`);
       setConfirmDel(null);
       await refresh();
     } catch (err) {
@@ -352,6 +377,21 @@ export default function AsesmenPage() {
         </div>
       ) : null}
 
+      {/* Pemilih kumpulan: Aktif · Arsip (selesai) · Sampah — data tidak pernah hilang. */}
+      <div className="mb-4 flex flex-wrap gap-2">
+        {([['active', '📋 Aktif'], ['archived', '📦 Arsip / Selesai'], ['trash', '🗑 Tong Sampah']] as const).map(([id, l]) => (
+          <button key={id} type="button" onClick={() => { setBin(id); setFTypeFilter(''); setFJenjang(''); }}
+            className={`rounded-xl px-4 py-2 text-sm font-bold transition ${bin === id ? 'bg-primary-700 text-white shadow' : 'bg-white text-sand-600 ring-1 ring-sand-200 hover:bg-sand-50'}`}>
+            {l}
+          </button>
+        ))}
+        {bin !== 'active' ? (
+          <span className="ml-1 self-center text-xs text-sand-400">
+            {bin === 'archived' ? 'Asesmen selesai — data utuh, bisa diaktifkan lagi.' : 'Terhapus sementara — bisa dipulihkan; hapus permanen hanya dari sini.'}
+          </span>
+        ) : null}
+      </div>
+
       {stepType ? (
         <Widget title="Pilih Tipe Ujian" subtitle="Tipe menentukan pengelompokan asesmen — mis. PAS untuk akhir semester, TO untuk try out.">
           {examTypes.filter((t) => t.isActive).length === 0 ? (
@@ -440,9 +480,33 @@ export default function AsesmenPage() {
                     >
                       Ubah
                     </button>
+                    {bin === 'active' ? (
+                      <button type="button" onClick={() => void lifecycle(a, 'archive')} title="Pindahkan ke arsip — tidak menghapus data"
+                        className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-amber-700 hover:bg-amber-100">
+                        Arsip
+                      </button>
+                    ) : null}
+                    {bin === 'archived' ? (
+                      <button type="button" onClick={() => void lifecycle(a, 'unarchive')}
+                        className="rounded-lg bg-emerald-50 px-2.5 py-1.5 text-emerald-700 hover:bg-emerald-100">
+                        Aktifkan
+                      </button>
+                    ) : null}
+                    {bin === 'trash' ? (
+                      <>
+                        <button type="button" onClick={() => void lifecycle(a, 'restore')}
+                          className="rounded-lg bg-emerald-50 px-2.5 py-1.5 text-emerald-700 hover:bg-emerald-100">
+                          Pulihkan
+                        </button>
+                        <button type="button" onClick={() => void lifecycle(a, 'permanent')}
+                          className="rounded-lg bg-red-600 px-2.5 py-1.5 text-white hover:bg-red-700">
+                          Hapus Permanen
+                        </button>
+                      </>
+                    ) : null}
                     <button
                       type="button"
-                      onClick={() => setConfirmDel(a)}
+                      onClick={() => bin === 'trash' ? void lifecycle(a, 'permanent') : setConfirmDel(a)}
                       className="rounded-lg bg-red-50 px-2.5 py-1.5 text-red-600 hover:bg-red-100"
                     >
                       Hapus
@@ -468,17 +532,19 @@ export default function AsesmenPage() {
 
       <Modal open={!!confirmDel} onClose={() => setConfirmDel(null)} title="Hapus Asesmen">
         <p className="text-sm text-sand-700">
-          Hapus asesmen <b>{confirmDel?.name}</b>? Ujian, butir soal & nilai yang terkait ikut terhapus.
-          Asesmen yang sudah dikerjakan siswa tidak bisa dihapus.
+          Pindahkan asesmen <b>{confirmDel?.name}</b> ke <b>Tong Sampah</b>? Tidak ada data yang hilang —
+          ujian, soal, nilai &amp; seluruh pengerjaan siswa tetap tersimpan dan bisa dipulihkan kapan pun
+          dari tab Tong Sampah. Penghapusan permanen hanya bisa dilakukan dari dalam sampah.
         </p>
         <div className="mt-5 flex justify-end gap-2">
           <Button variant="ghost" onClick={() => setConfirmDel(null)}>Batal</Button>
           <Button variant="danger" onClick={() => void onDelete()} disabled={busy}>
-            {busy ? 'Menghapus…' : 'Ya, Hapus'}
+            {busy ? 'Memindahkan…' : 'Ya, Buang ke Sampah'}
           </Button>
         </div>
       </Modal>
-    </Shell>
+          {dialog}
+</Shell>
   );
 }
 
