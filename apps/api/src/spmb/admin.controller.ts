@@ -52,6 +52,7 @@ import {
   SaveDiscountDto,
   SaveQuestionDto,
   SaveWaveDto,
+  SaveWaveFeeDto,
   UpdateFeeDto,
   VerifyPaymentDto,
 } from './dto/spmb.dto';
@@ -505,7 +506,7 @@ export class AdminSpmbController {
     @CurrentUser() user: AuthUser,
     @Param('id', ParseUUIDPipe) id: string,
     @Param('key') key: string,
-    @Body() dto: UpdateFeeDto,
+    @Body() dto: SaveWaveFeeDto,
   ) {
     return this.settings.saveWaveFee(id, key, dto.amount, user.id);
   }

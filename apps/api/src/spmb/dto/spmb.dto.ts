@@ -344,6 +344,13 @@ export class UpdateFeeDto {
   sortOrder?: number;
 }
 
+/** Override tarif per gelombang — amount wajib karena memang itu isinya. */
+export class SaveWaveFeeDto {
+  @IsInt()
+  @Min(0)
+  amount!: number;
+}
+
 export class CreateFeeDto {
   @IsString()
   @MaxLength(120)
