@@ -540,7 +540,7 @@ export class AdminSpmbController {
     @Param('key') key: string,
     @Body() dto: UpdateFeeDto,
   ) {
-    return this.settings.updateFee(key, dto.amount, user.id);
+    return this.settings.updateFee(key, dto, user.id);
   }
 
   @Delete('spmb/fees/:key')

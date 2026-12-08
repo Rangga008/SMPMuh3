@@ -6,7 +6,7 @@ import {
   buttonClasses,
 } from '@smpmuh3/ui';
 import { spmbConfig as c } from '@/config/spmb.config';
-import { getSchoolPublic } from '@/lib/school';
+import { getFeesPublic, getSchoolPublic } from '@/lib/school';
 
 const statusLabel = { open: 'Dibuka', soon: 'Segera', closed: 'Ditutup' } as const;
 
@@ -56,7 +56,18 @@ function SectionHead({
 }
 
 export default async function Home() {
-  const school = await getSchoolPublic();
+  const [school, feesApi] = await Promise.all([getSchoolPublic(), getFeesPublic()]);
+  // Biaya dinamis dari Pengaturan SPMB — fallback ke config bawaan bila API tak
+  // terjangkau, supaya halaman publik tidak pernah kosong.
+  const fees = (feesApi ?? c.fees).map((f) => ({
+    label: f.label,
+    amount: f.amount,
+    stage: f.stage ?? '',
+    note: f.note ?? undefined,
+  }));
+  const nonSpp = fees.filter((f) => !/^spp/i.test(f.label.trim()));
+  const sppRow = fees.find((f) => !nonSpp.includes(f));
+  const totalMasuk = nonSpp.reduce((t, f) => t + f.amount, 0);
   const schoolName = school?.name ?? c.school.name;
   const address = school?.address ?? c.contact.address;
   const phone = school?.whatsapp ?? school?.phone ?? c.contact.person.phone;
@@ -221,7 +232,7 @@ export default async function Home() {
                 </tr>
               </thead>
               <tbody>
-                {c.fees.map((f) => (
+                {fees.map((f) => (
                   <tr key={f.label} className="border-t border-sand-100">
                     <td className="px-3 py-4 sm:px-5">
                       <p className="font-bold text-sand-950">{f.label}</p>
@@ -236,18 +247,36 @@ export default async function Home() {
                     </td>
                   </tr>
                 ))}
-                <tr className="border-t-2 border-primary-200 bg-primary-50">
+                <tr className="border-t border-primary-200 bg-primary-50/60">
+                  <td className="px-3 py-3 sm:px-5" colSpan={3}>
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                      <span className="text-sm font-bold text-primary-900">
+                        Total pembiayaan masuk (pendaftaran + DSP + seragam)
+                      </span>
+                      <span className="whitespace-nowrap text-sm font-extrabold text-primary-900">
+                        {rupiah(totalMasuk)}
+                      </span>
+                    </div>
+                  </td>
+                </tr>
+                {sppRow ? (
+                  <tr className="border-t border-primary-200 bg-primary-50/60">
+                    <td className="px-3 py-3 sm:px-5" colSpan={3}>
+                      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                        <span className="text-sm font-bold text-primary-900">SPP bulan pertama</span>
+                        <span className="whitespace-nowrap text-sm font-extrabold text-primary-900">{rupiah(sppRow.amount)}</span>
+                      </div>
+                    </td>
+                  </tr>
+                ) : null}
+                <tr className="border-t-2 border-primary-300 bg-primary-50">
                   <td className="px-3 py-4 sm:px-5" colSpan={3}>
                     <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
                       <span className="text-sm font-extrabold text-primary-900 sm:text-base">
-                        Total biaya masuk (pendaftaran + DSP + seragam)
+                        Jumlah (pembiayaan masuk + SPP bulan pertama)
                       </span>
-                      <span className="whitespace-nowrap text-base font-extrabold text-primary-900">
-                        {rupiah(
-                          c.fees
-                            .filter((f) => !f.label.startsWith('SPP'))
-                            .reduce((t, f) => t + f.amount, 0),
-                        )}
+                      <span className="whitespace-nowrap text-lg font-extrabold text-primary-900">
+                        {rupiah(totalMasuk + (sppRow?.amount ?? 0))}
                       </span>
                     </div>
                   </td>
@@ -257,8 +286,8 @@ export default async function Home() {
             <p className="border-t border-sand-100 bg-sand-50 px-5 py-3 text-xs leading-relaxed text-sand-600">
               * Total di atas <strong>belum termasuk diskon jalur prestasi</strong> — jalur
               prestasi memberi keringanan DSP hingga 50%. DSP dapat diangsur; sisa
-              pembayaran dilunasi saat daftar ulang di sekolah. SPP ditagihkan
-              rutin per bulan setelah murid diterima.
+              pembayaran dilunasi saat daftar ulang di sekolah. SPP bulan berikutnya
+              ditagihkan rutin per bulan setelah murid diterima.
             </p>
           </div>
           <div className="mt-8 grid gap-5 sm:grid-cols-2">

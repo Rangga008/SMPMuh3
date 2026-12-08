@@ -418,10 +418,18 @@ export const saveWave = (dto: Record<string, unknown>, id?: string) =>
 export const deleteWave = (id: string) =>
   req(`/admin/spmb/waves/${id}`, { method: 'DELETE' });
 export const listAdminFees = () => req<FeeDto[]>('/admin/spmb/fees');
-export const createFee = (dto: { label: string; amount: number; key?: string }) =>
+export interface FeePayload {
+  label?: string;
+  amount?: number;
+  key?: string;
+  stage?: string | null;
+  note?: string | null;
+  sortOrder?: number;
+}
+export const createFee = (dto: FeePayload & { label: string; amount: number }) =>
   req<FeeDto>('/admin/spmb/fees', { method: 'POST', json: dto });
-export const updateFee = (key: string, amount: number) =>
-  req(`/admin/spmb/fees/${key}`, { method: 'PATCH', json: { amount } });
+export const updateFee = (key: string, dto: FeePayload) =>
+  req<FeeDto>(`/admin/spmb/fees/${key}`, { method: 'PATCH', json: dto });
 export const deleteFee = (key: string) =>
   req(`/admin/spmb/fees/${key}`, { method: 'DELETE' });
 export const listAdminDiscounts = () =>
@@ -2522,6 +2530,8 @@ export const listReceipts = (q: { refType?: string; search?: string } = {}) => {
   if (q.search) p.set('search', q.search);
   return req<ReceiptRow[]>(`/admin/finance/receipts?${p}`);
 };
+export const deleteReceipt = (id: string) =>
+  req(`/admin/finance/receipts/${id}`, { method: 'DELETE' });
 export interface IncomeStudentRow {
   student: { id: string; name: string; nisn?: string | null };
   className?: string | null;

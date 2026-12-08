@@ -90,7 +90,7 @@ export class SpmbSettingsService {
 
   // ---------- Biaya ----------
   listFees() {
-    return this.prisma.spmbFee.findMany({ orderBy: { key: 'asc' } });
+    return this.prisma.spmbFee.findMany({ orderBy: [{ sortOrder: 'asc' }, { key: 'asc' }] });
   }
 
   async feeAmount(key: string): Promise<number> {
@@ -99,12 +99,23 @@ export class SpmbSettingsService {
     return fee.amount;
   }
 
-  async updateFee(key: string, amount: number, actorId: string) {
+  async updateFee(
+    key: string,
+    dto: { amount?: number | undefined; label?: string | undefined; stage?: string | null | undefined; note?: string | null | undefined; sortOrder?: number | undefined },
+    actorId: string,
+  ) {
     const fee = await this.prisma.spmbFee.findUnique({ where: { key } });
     if (!fee) throw new NotFoundException(`Biaya '${key}' tidak ditemukan`);
     return this.prisma.spmbFee.update({
       where: { key },
-      data: { amount, updatedBy: actorId },
+      data: {
+        ...(dto.amount !== undefined ? { amount: dto.amount } : {}),
+        ...(dto.label !== undefined && dto.label.trim() ? { label: dto.label.trim() } : {}),
+        ...(dto.stage !== undefined ? { stage: dto.stage || null } : {}),
+        ...(dto.note !== undefined ? { note: dto.note || null } : {}),
+        ...(dto.sortOrder !== undefined ? { sortOrder: dto.sortOrder } : {}),
+        updatedBy: actorId,
+      },
     });
   }
 
@@ -115,7 +126,7 @@ export class SpmbSettingsService {
 
   /** Tambah jenis biaya — key dibuat dari label bila tak diisi. */
   async createFee(
-    dto: { key?: string | undefined; label: string; amount: number },
+    dto: { key?: string | undefined; label: string; amount: number; stage?: string | null | undefined; note?: string | null | undefined; sortOrder?: number | undefined },
     actorId: string,
   ) {
     const key = (
@@ -134,7 +145,15 @@ export class SpmbSettingsService {
       );
     }
     return this.prisma.spmbFee.create({
-      data: { key, label: dto.label.trim(), amount: dto.amount, updatedBy: actorId },
+      data: {
+        key,
+        label: dto.label.trim(),
+        amount: dto.amount,
+        stage: dto.stage || null,
+        note: dto.note || null,
+        sortOrder: dto.sortOrder ?? 10,
+        updatedBy: actorId,
+      },
     });
   }
 

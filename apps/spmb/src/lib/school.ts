@@ -37,6 +37,38 @@ export async function getSchoolPublic(): Promise<SchoolPublic | null> {
   }
 }
 
+/**
+ * Daftar biaya publik — dari Pengaturan SPMB (admin OP). Fallback null →
+ * pemanggil memakai nilai `spmbConfig` sebagai cadangan bila API tak terjangkau.
+ * `dsp_dp` tidak dikembalikan ke publik: itu pecahan penagihan internal,
+ * bukan komponen biaya terpisah bagi orang tua.
+ */
+export interface FeePublic {
+  key: string;
+  label: string;
+  amount: number;
+  stage?: string | null;
+  note?: string | null;
+  sortOrder?: number;
+}
+
+export async function getFeesPublic(): Promise<FeePublic[] | null> {
+  try {
+    const res = await fetch(`${API}/fees`, { cache: 'no-store' });
+    if (!res.ok) return null;
+    const json = (await res.json()) as
+      | { data?: (FeePublic & { isActive?: boolean })[] }
+      | (FeePublic & { isActive?: boolean })[];
+    const rows = ('data' in json && Array.isArray(json.data) ? json.data : json) as (FeePublic & { isActive?: boolean })[];
+    if (!Array.isArray(rows) || !rows.length) return null;
+    return rows
+      .filter((f) => f.isActive !== false && f.key !== 'dsp_dp')
+      .sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99) || a.key.localeCompare(b.key));
+  } catch {
+    return null;
+  }
+}
+
 // Catatan: <img> logo selalu pakai route same-origin /logo.png (proxy ke
 // /school/logo). Mengakses API lintas-origin langsung diblokir header
 // Cross-Origin-Resource-Policy: same-origin yang dipasang Helmet.

@@ -310,10 +310,38 @@ export class SaveWaveDto {
   psikotesNote?: string;
 }
 
+const feeDisplayFields = `
+  Catatan tampilan publik — kapan dibayar & catatan kecil di bawah label.
+`;
+
 export class UpdateFeeDto {
+  @IsOptional()
   @IsInt()
   @Min(0)
-  amount!: number;
+  amount?: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  label?: string;
+
+  /** Kapan dibayar — kolom kedua tabel biaya publik. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  stage?: string | null;
+
+  /** Catatan kecil di bawah label — mis. rincian item seragam. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(240)
+  note?: string | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(999)
+  sortOrder?: number;
 }
 
 export class CreateFeeDto {
@@ -329,6 +357,22 @@ export class CreateFeeDto {
   @IsInt()
   @Min(0)
   amount!: number;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  stage?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(240)
+  note?: string | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(999)
+  sortOrder?: number;
 }
 
 export class SaveDiscountDto {

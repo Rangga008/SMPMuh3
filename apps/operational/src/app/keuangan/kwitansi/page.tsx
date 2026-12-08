@@ -6,7 +6,8 @@ import { Shell } from '@/components/shell';
 import { DataTable } from '@/components/data-table';
 import { RowBtn } from '@/components/row-btn';
 import { PageTitle, Widget } from '@/components/widgets';
-import { getSchool, listReceipts, type ReceiptRow, type School } from '@/lib/api';
+import { deleteReceipt, getSchool, listReceipts, type ReceiptRow, type School } from '@/lib/api';
+import { useConfirm } from '@/components/confirm-dialog';
 import { esc } from '@/lib/print';
 
 const rp = (n: number) => `Rp${n.toLocaleString('id-ID')}`;
@@ -20,6 +21,7 @@ const REF_LABEL: Record<string, string> = {
 
 /** Galeri kwitansi — semua kwitansi yang diterbitkan bidang keuangan. */
 export default function KwitansiPage() {
+  const { confirm, dialog } = useConfirm();
   const [rows, setRows] = useState<ReceiptRow[]>([]);
   const [refType, setRefType] = useState('');
   const [search, setSearch] = useState('');
@@ -86,6 +88,20 @@ export default function KwitansiPage() {
     </div>`;
   };
 
+  const remove = async (r: ReceiptRow) => {
+    const ok = await confirm(
+      `Hapus kwitansi ${r.number}? Hanya bukti cetaknya yang hilang — pembayaran/transaksi sumbernya tetap tersimpan. Tindakan ini tercatat di jejak audit.`,
+    );
+    if (!ok) return;
+    try {
+      await deleteReceipt(r.id);
+      setView((v) => (v?.id === r.id ? null : v));
+      load();
+    } catch {
+      alert('Gagal menghapus kwitansi.');
+    }
+  };
+
   const print = (r: ReceiptRow) => {
     const w = window.open('', '_blank', 'width=720,height=560');
     if (!w) return;
@@ -126,6 +142,7 @@ export default function KwitansiPage() {
                 <span className="flex gap-2 justify-end">
                   <RowBtn onClick={() => setView(r)}>Lihat</RowBtn>
                   <RowBtn onClick={() => print(r)}>Cetak</RowBtn>
+                  <RowBtn tone="danger" onClick={() => void remove(r)}>Hapus</RowBtn>
                 </span>
               </td>
             </tr>

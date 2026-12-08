@@ -2468,6 +2468,22 @@ export class FinanceService {
     return { ...r, refDetail };
   }
 
+  /** Hapus kwitansi dari galeri — hanya baris bukti cetaknya; pembayaran,
+   *  tagihan & transaksi sumber TIDAK tersentuh. Tercatat di jejak audit. */
+  async deleteReceipt(id: string, actorId: string) {
+    const r = await this.prisma.receipt.findUnique({ where: { id } });
+    if (!r) throw new NotFoundException('Kwitansi tidak ditemukan');
+    await this.prisma.receipt.delete({ where: { id } });
+    await this.audit.log({
+      actorId,
+      action: 'receipt.delete',
+      entity: 'receipt',
+      entityId: id,
+      metadata: { number: r.number, recipient: r.recipient, refType: r.refType, paymentId: r.paymentId },
+    });
+    return { ok: true };
+  }
+
   // ---------- Laporan pemasukan per siswa & tabungan ----------
 
   /**

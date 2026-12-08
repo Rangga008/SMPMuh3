@@ -359,6 +359,11 @@ export interface FeeDto {
   key: string;
   label: string;
   amount: number;
+  /** Kapan dibayar — kolom kedua tabel biaya publik. */
+  stage?: string | null;
+  /** Catatan kecil di bawah label — mis. rincian item seragam. */
+  note?: string | null;
+  sortOrder?: number;
   isActive: boolean;
 }
 

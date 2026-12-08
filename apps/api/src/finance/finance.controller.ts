@@ -498,6 +498,14 @@ export class FinanceController {
     return this.finance.getReceipt(id);
   }
 
+  /** Hapus kwitansi dari galeri — pembayaran/transaksi sumbernya TIDAK ikut
+   *  terhapus; hanya bukti cetaknya. Tercatat di jejak audit. */
+  @Delete('receipts/:id')
+  @RequirePermission(PERMISSIONS.FINANCE_MANAGE)
+  deleteReceipt(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: AuthUser) {
+    return this.finance.deleteReceipt(id, user.id);
+  }
+
   // ---------- Laporan ----------
 
   /** Pemasukan per siswa per bulan per jenis tagihan. */

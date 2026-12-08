@@ -106,7 +106,7 @@ function SpmbSettingsInner() {
   const [questionModal, setQuestionModal] = useState<FormQuestionDto | 'new' | null>(null);
   const [qType, setQType] = useState<string>('text');
   const [optList, setOptList] = useState<string[]>([]);
-  const [feeModal, setFeeModal] = useState(false);
+  const [feeModal, setFeeModal] = useState<FeeDto | 'new' | null>(null);
   const [discModal, setDiscModal] = useState<DiscountRuleDto | 'new' | null>(null);
   const [feeWave, setFeeWave] = useState<WaveDto | null>(null);
   const [waveFees, setWaveFees] = useState<WaveFeeRow[]>([]);
@@ -233,59 +233,78 @@ function SpmbSettingsInner() {
         <Widget
           title="Biaya Pendidikan"
           className="lg:col-span-2"
-          action={<Button size="sm" onClick={() => { setError(null); setFeeModal(true); }}>+ Tambah</Button>}
+          action={<Button size="sm" onClick={() => { setError(null); setFeeModal('new'); }}>+ Tambah</Button>}
         >
           <p className="mb-4 text-xs leading-relaxed text-sand-500">
-            Tarif dasar tiap jenis biaya. Jenis <b>baku</b> (pendaftaran, DSP, SPP, seragam)
-            dipakai penagihan otomatis — tidak bisa dihapus, cukup ubah nominalnya.
-            Jenis tambahan bisa dihapus.
+            Tarif dasar tiap jenis biaya — <b>tampil apa adanya di halaman biaya publik SPMB</b>.
+            Jenis <b>baku</b> dipakai penagihan otomatis dan tidak bisa dihapus.
+            <b>Uang Muka DSP (DP)</b> adalah pecahan penagihan internal — tidak tampil di publik.
           </p>
+          {(() => {
+            // Estimasi sesuai yang dilihat orang tua di halaman publik:
+            // non-SPP (tanpa DP internal) + SPP bulan pertama.
+            const pub = fees.filter((f) => f.key !== 'dsp_dp');
+            const masuk = pub.filter((f) => !f.key.startsWith('spp')).reduce((t, f) => t + f.amount, 0);
+            const spp = pub.find((f) => f.key.startsWith('spp'))?.amount ?? 0;
+            return (
+              <div className="mb-4 flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border border-primary-200 bg-primary-50 px-4 py-3">
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-primary-600">Estimasi pembiayaan masuk</p>
+                  <p className="text-lg font-extrabold text-primary-900">{rupiah(masuk)}</p>
+                  <p className="text-[11px] text-primary-700">pendaftaran + DSP + seragam{pub.some((f) => !['registration','pendaftaran','dsp','seragam','spp'].includes(f.key) && !f.key.startsWith('spp')) ? ' + biaya tambahan' : ''}</p>
+                </div>
+                <div className="border-l border-primary-200 pl-6">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-primary-600">Jumlah dengan SPP bulan pertama</p>
+                  <p className="text-lg font-extrabold text-primary-900">{rupiah(masuk + spp)}</p>
+                  <p className="text-[11px] text-primary-700">sesuai rincian resmi PPDB — ikut berubah saat nominal diubah</p>
+                </div>
+              </div>
+            );
+          })()}
           <div className="overflow-x-auto rounded-xl border border-sand-200">
             <table className="w-full text-sm">
               <thead className="bg-sand-50 text-left text-xs uppercase tracking-wider text-sand-500">
                 <tr>
                   <th className="px-4 py-2.5">Jenis Biaya</th>
-                  <th className="px-4 py-2.5">Nominal</th>
-                  <th className="px-4 py-2.5 w-64">Ubah Nominal</th>
-                  <th className="px-4 py-2.5 w-20"></th>
+                  <th className="px-4 py-2.5">Kapan Dibayar</th>
+                  <th className="px-4 py-2.5 text-right">Nominal</th>
+                  <th className="px-4 py-2.5 w-40 text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody>
                 {fees.map((f) => (
                   <tr key={f.key} className="border-t border-sand-100">
-                    <td className="px-4 py-3 font-bold text-sand-900">
-                      {FEE_LABELS[f.key] ?? f.label}
-                      {CORE_FEES.has(f.key) ? <span className="ml-2 text-[10px] font-semibold uppercase tracking-wider text-sand-400">baku</span> : null}
-                    </td>
-                    <td className="px-4 py-3 text-sand-700">{rupiah(f.amount)}</td>
                     <td className="px-4 py-3">
-                      <form
-                        className="flex items-center gap-2"
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          const amount = Number(new FormData(e.currentTarget).get('amount'));
-                          void run(() => updateFee(f.key, amount), `${FEE_LABELS[f.key] ?? f.label} diperbarui.`);
-                        }}
-                      >
-                        <RpInput name="amount" hidePreview defaultValue={f.amount} />
-                        <Button size="sm" type="submit" variant="outline" disabled={busy}>Simpan</Button>
-                      </form>
+                      <p className="font-bold text-sand-900">
+                        {FEE_LABELS[f.key] ?? f.label}
+                        {CORE_FEES.has(f.key) ? <span className="ml-2 text-[10px] font-semibold uppercase tracking-wider text-sand-400">baku</span> : null}
+                        {f.key === 'dsp_dp' ? <span className="ml-2 rounded bg-sand-100 px-1.5 py-0.5 text-[10px] font-semibold text-sand-500">internal</span> : null}
+                      </p>
+                      {f.note ? <p className="mt-0.5 text-[11px] text-accent-700">{f.note}</p> : null}
                     </td>
+                    <td className="px-4 py-3 text-xs text-sand-600">{f.stage ?? <span className="text-sand-300">—</span>}</td>
+                    <td className="px-4 py-3 text-right font-bold whitespace-nowrap text-sand-800">{rupiah(f.amount)}</td>
                     <td className="px-4 py-3 text-right">
-                      {!CORE_FEES.has(f.key) ? (
-                        <Button
-                          size="sm"
-                          variant="danger"
-                          disabled={busy}
-                          onClick={async () => {
-                            if (await confirm(`Hapus biaya "${f.label}"?`)) {
-                              void run(() => deleteFee(f.key), 'Biaya dihapus.');
-                            }
-                          }}
-                        >
-                          Hapus
+                      <div className="flex justify-end gap-1.5">
+                        <Button size="sm" variant="outline" disabled={busy}
+                          onClick={() => { setError(null); setFeeModal(f); }}>
+                          Edit
                         </Button>
-                      ) : null}
+                        {!CORE_FEES.has(f.key) ? (
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            disabled={busy}
+                            onClick={async () => {
+                              if (await confirm(`Hapus biaya "${f.label}"?`)) {
+                                void run(() => deleteFee(f.key), 'Biaya dihapus.');
+                              }
+                            }}
+                          >
+                            Hapus
+                          </Button>
+                        ) : null}
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -828,35 +847,56 @@ function SpmbSettingsInner() {
         </div>
       </Modal>
       {/* ---- Modal tambah jenis biaya ---- */}
-      <Modal open={feeModal} onClose={() => setFeeModal(false)} title="Tambah Jenis Biaya">
+      <Modal
+        key={feeModal === 'new' ? 'new' : feeModal?.id ?? 'closed'}
+        open={!!feeModal}
+        onClose={() => setFeeModal(null)}
+        title={feeModal === 'new' ? 'Tambah Jenis Biaya' : `Edit Biaya — ${feeModal?.label ?? ''}`}
+      >
+        {feeModal ? (
         <form
           className="grid gap-3"
           onSubmit={(e) => {
             e.preventDefault();
             const f = new FormData(e.currentTarget);
+            const payload = {
+              label: String(f.get('label') ?? '').trim(),
+              amount: Number(f.get('amount')),
+              stage: String(f.get('stage') ?? '').trim() || null,
+              note: String(f.get('note') ?? '').trim() || null,
+              sortOrder: Number(f.get('sortOrder')) || 0,
+            };
             void run(
-              () =>
-                createFee({
-                  label: String(f.get('label')),
-                  amount: Number(f.get('amount')),
-                }),
-              'Jenis biaya ditambahkan.',
+              () => feeModal === 'new' ? createFee(payload as { label: string; amount: number }) : updateFee((feeModal as FeeDto).key, payload),
+              feeModal === 'new' ? 'Jenis biaya ditambahkan.' : 'Biaya diperbarui — langsung tampil di halaman publik.',
             ).then((ok) => {
-              if (ok) setFeeModal(false);
+              if (ok) setFeeModal(null);
             });
           }}
         >
           {error ? (
             <p role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-sm font-medium text-red-700">{error}</p>
           ) : null}
-          <Field label="Nama biaya" hint='Mis. "Buku Paket", "Kegiatan Tahunan", "Uang Pangkal".'>
-            <Input name="label" required />
+          <Field label="Nama biaya" hint={feeModal === 'new' ? 'Mis. "Buku Paket", "Kegiatan Tahunan".' : 'Nama yang tampil di tabel biaya publik.'}>
+            <Input name="label" required defaultValue={feeModal === 'new' ? '' : feeModal.label} />
           </Field>
-          <Field label="Nominal (Rp)">
-            <RpInput name="amount" />
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Nominal (Rp)">
+              <RpInput name="amount" defaultValue={feeModal === 'new' ? undefined : feeModal.amount} />
+            </Field>
+            <Field label="Urutan tampil" hint="Kecil = lebih atas di tabel publik.">
+              <Input name="sortOrder" type="number" min={0} max={999} defaultValue={feeModal === 'new' ? 10 : (feeModal.sortOrder ?? 10)} />
+            </Field>
+          </div>
+          <Field label="Kapan dibayar" hint='Kolom kedua tabel publik — mis. "Saat mendaftar online", "Saat daftar ulang".'>
+            <Input name="stage" defaultValue={feeModal === 'new' ? '' : (feeModal.stage ?? '')} placeholder="Saat daftar ulang di sekolah" />
           </Field>
-          <Button type="submit" disabled={busy}>{busy ? 'Menyimpan…' : 'Tambah Biaya'}</Button>
+          <Field label="Catatan (opsional)" hint="Teks kecil di bawah nama — mis. rincian item seragam atau syarat diskon.">
+            <Input name="note" defaultValue={feeModal === 'new' ? '' : (feeModal.note ?? '')} placeholder="Hizbul Wathan · Tapak Suci · …" />
+          </Field>
+          <Button type="submit" disabled={busy}>{busy ? 'Menyimpan…' : feeModal === 'new' ? 'Tambah Biaya' : 'Simpan Perubahan'}</Button>
         </form>
+        ) : null}
       </Modal>
 
       {/* ---- Modal tambah/edit jenis diskon ---- */}

@@ -313,6 +313,12 @@ model SpmbFee {
   key       String   @unique // registration | dsp | spp | seragam
   label     String
   amount    Int
+  /** Kapan dibayar — tampil di tabel biaya publik (mis. "Saat mendaftar online"). */
+  stage     String?
+  /** Catatan tampil di bawah label — mis. rincian item seragam. */
+  note      String?
+  /** Urutan tampil di tabel biaya publik & pengaturan. */
+  sortOrder Int      @default(0) @map("sort_order")
   isActive  Boolean  @default(true) @map("is_active")
   updatedBy String?  @map("updated_by") @db.Uuid
   createdAt DateTime @default(now()) @map("created_at")
