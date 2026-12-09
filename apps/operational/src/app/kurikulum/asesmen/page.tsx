@@ -124,10 +124,32 @@ export default function AsesmenPage() {
     void refresh();
   }, [refresh]);
 
-  const jenjangs = useMemo(
-    () => [...new Set(classes.map((c) => c.gradeLevel))].sort(),
+  // Jenjang rombel (7/8/9 di SMP) — asesmen internal hanya boleh ini.
+  const classGrades = useMemo(
+    () => [...new Set(classes.map((c) => c.gradeLevel))].sort((a, b) => a - b),
     [classes],
   );
+  // Jenjang untuk navigasi/filter — termasuk jenjang asesmen yang sudah ada
+  // (mis. tryout eksternal kelas 6, yang tidak punya rombel di sekolah).
+  const jenjangs = useMemo(
+    () =>
+      [
+        ...new Set(
+          [
+            ...classGrades,
+            ...items.map((a) => a.exams?.[0]?.gradeLevel ?? a.class?.gradeLevel ?? 0),
+          ].filter((g) => g > 0),
+        ),
+      ].sort((a, b) => a - b),
+    [classGrades, items],
+  );
+  // Jenjang di form: internal = jenjang rombel saja; eksternal/tryout boleh
+  // kelas 6 — pesertanya calon siswa SD yang memang belum punya rombel di sini.
+  const formJenjangs = useMemo(() => {
+    const g = new Set(fExternal ? jenjangs : classGrades);
+    if (fExternal) g.add(6);
+    return [...g].sort((a, b) => a - b);
+  }, [jenjangs, classGrades, fExternal]);
   const rombelOf = useMemo(
     () => classes.filter((c) => !fGrade || c.gradeLevel === fGrade),
     [classes, fGrade],
@@ -267,7 +289,7 @@ export default function AsesmenPage() {
             required
           >
             <option value={0}>— pilih —</option>
-            {jenjangs.map((g) => (
+            {formJenjangs.map((g) => (
               <option key={g} value={g}>Kelas {g}</option>
             ))}
           </Select>
