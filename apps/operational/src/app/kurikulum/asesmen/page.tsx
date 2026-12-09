@@ -124,16 +124,41 @@ export default function AsesmenPage() {
     void refresh();
   }, [refresh]);
 
-  const jenjangs = useMemo(
-    () => [...new Set(classes.map((c) => c.gradeLevel))].sort(),
+  // Jenjang rombel (7/8/9 di SMP) — asesmen internal hanya boleh ini.
+  const classGrades = useMemo(
+    () => [...new Set(classes.map((c) => c.gradeLevel))].sort((a, b) => a - b),
     [classes],
   );
+<<<<<<< HEAD
   /** Opsi jenjang di form: asesmen internal mengikuti rombel yang ada;
    *  ujian eksternal/tryout menambah Kelas 6 — sasaran tryout SD calon siswa. */
   const jenjangOptions = useMemo(
     () => (fExternal ? [...new Set([6, ...jenjangs])].sort((a, b) => a - b) : jenjangs),
     [fExternal, jenjangs],
   );
+=======
+  // Jenjang untuk navigasi/filter — termasuk jenjang asesmen yang sudah ada
+  // (mis. tryout eksternal kelas 6, yang tidak punya rombel di sekolah).
+  const jenjangs = useMemo(
+    () =>
+      [
+        ...new Set(
+          [
+            ...classGrades,
+            ...items.map((a) => a.exams?.[0]?.gradeLevel ?? a.class?.gradeLevel ?? 0),
+          ].filter((g) => g > 0),
+        ),
+      ].sort((a, b) => a - b),
+    [classGrades, items],
+  );
+  // Jenjang di form: internal = jenjang rombel saja; eksternal/tryout boleh
+  // kelas 6 — pesertanya calon siswa SD yang memang belum punya rombel di sini.
+  const formJenjangs = useMemo(() => {
+    const g = new Set(fExternal ? jenjangs : classGrades);
+    if (fExternal) g.add(6);
+    return [...g].sort((a, b) => a - b);
+  }, [jenjangs, classGrades, fExternal]);
+>>>>>>> 575114c3dd30c1bc8116307af0a667f979a5eca5
   const rombelOf = useMemo(
     () => classes.filter((c) => !fGrade || c.gradeLevel === fGrade),
     [classes, fGrade],
@@ -273,8 +298,13 @@ export default function AsesmenPage() {
             required
           >
             <option value={0}>— pilih —</option>
+<<<<<<< HEAD
             {jenjangOptions.map((g) => (
               <option key={g} value={g}>Kelas {g}{g === 6 && fExternal ? ' (SD — tryout)' : ''}</option>
+=======
+            {formJenjangs.map((g) => (
+              <option key={g} value={g}>Kelas {g}</option>
+>>>>>>> 575114c3dd30c1bc8116307af0a667f979a5eca5
             ))}
           </Select>
         </Field>
