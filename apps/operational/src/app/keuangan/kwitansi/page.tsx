@@ -114,6 +114,7 @@ export default function KwitansiPage() {
 
   return (
     <Shell>
+      {dialog}
       <PageTitle title="Galeri Kwitansi" subtitle="Semua kwitansi yang pernah diterbitkan bidang keuangan — bisa dicetak ulang kapan saja" />
       <Widget title="Kwitansi Terbit">
         <div className="mb-3 grid gap-2 sm:grid-cols-3">

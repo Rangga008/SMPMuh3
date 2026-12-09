@@ -128,6 +128,12 @@ export default function AsesmenPage() {
     () => [...new Set(classes.map((c) => c.gradeLevel))].sort(),
     [classes],
   );
+  /** Opsi jenjang di form: asesmen internal mengikuti rombel yang ada;
+   *  ujian eksternal/tryout menambah Kelas 6 — sasaran tryout SD calon siswa. */
+  const jenjangOptions = useMemo(
+    () => (fExternal ? [...new Set([6, ...jenjangs])].sort((a, b) => a - b) : jenjangs),
+    [fExternal, jenjangs],
+  );
   const rombelOf = useMemo(
     () => classes.filter((c) => !fGrade || c.gradeLevel === fGrade),
     [classes, fGrade],
@@ -267,8 +273,8 @@ export default function AsesmenPage() {
             required
           >
             <option value={0}>— pilih —</option>
-            {jenjangs.map((g) => (
-              <option key={g} value={g}>Kelas {g}</option>
+            {jenjangOptions.map((g) => (
+              <option key={g} value={g}>Kelas {g}{g === 6 && fExternal ? ' (SD — tryout)' : ''}</option>
             ))}
           </Select>
         </Field>
@@ -289,7 +295,13 @@ export default function AsesmenPage() {
           />
         </Field>
         <label className="flex items-start gap-2.5 rounded-xl border border-accent-200 bg-accent-50 px-3.5 py-2.5 sm:col-span-2">
-          <input type="checkbox" checked={fExternal} onChange={(e) => setFExternal(e.target.checked)} className="mt-0.5" />
+          <input type="checkbox" checked={fExternal} className="mt-0.5"
+            onChange={(e) => {
+              const on = e.target.checked;
+              setFExternal(on);
+              // Kelas 6 hanya sah untuk eksternal — reset bila kembali internal.
+              if (!on && fGrade && !jenjangs.includes(fGrade)) setFGrade(0);
+            }} />
           <span className="text-xs">
             <b className="text-accent-900">Ujian eksternal / tryout</b> — peserta umum (calon siswa) masuk tanpa akun:
             cukup nama, asal sekolah, no. HP &amp; kode di halaman CBT. Tidak memakai rombel;
