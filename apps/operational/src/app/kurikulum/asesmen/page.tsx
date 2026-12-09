@@ -129,14 +129,6 @@ export default function AsesmenPage() {
     () => [...new Set(classes.map((c) => c.gradeLevel))].sort((a, b) => a - b),
     [classes],
   );
-<<<<<<< HEAD
-  /** Opsi jenjang di form: asesmen internal mengikuti rombel yang ada;
-   *  ujian eksternal/tryout menambah Kelas 6 — sasaran tryout SD calon siswa. */
-  const jenjangOptions = useMemo(
-    () => (fExternal ? [...new Set([6, ...jenjangs])].sort((a, b) => a - b) : jenjangs),
-    [fExternal, jenjangs],
-  );
-=======
   // Jenjang untuk navigasi/filter — termasuk jenjang asesmen yang sudah ada
   // (mis. tryout eksternal kelas 6, yang tidak punya rombel di sekolah).
   const jenjangs = useMemo(
@@ -158,7 +150,6 @@ export default function AsesmenPage() {
     if (fExternal) g.add(6);
     return [...g].sort((a, b) => a - b);
   }, [jenjangs, classGrades, fExternal]);
->>>>>>> 575114c3dd30c1bc8116307af0a667f979a5eca5
   const rombelOf = useMemo(
     () => classes.filter((c) => !fGrade || c.gradeLevel === fGrade),
     [classes, fGrade],
@@ -298,13 +289,8 @@ export default function AsesmenPage() {
             required
           >
             <option value={0}>— pilih —</option>
-<<<<<<< HEAD
-            {jenjangOptions.map((g) => (
-              <option key={g} value={g}>Kelas {g}{g === 6 && fExternal ? ' (SD — tryout)' : ''}</option>
-=======
             {formJenjangs.map((g) => (
-              <option key={g} value={g}>Kelas {g}</option>
->>>>>>> 575114c3dd30c1bc8116307af0a667f979a5eca5
+              <option key={g} value={g}>Kelas {g}{g === 6 && fExternal ? ' (SD — tryout)' : ''}</option>
             ))}
           </Select>
         </Field>
@@ -330,7 +316,7 @@ export default function AsesmenPage() {
               const on = e.target.checked;
               setFExternal(on);
               // Kelas 6 hanya sah untuk eksternal — reset bila kembali internal.
-              if (!on && fGrade && !jenjangs.includes(fGrade)) setFGrade(0);
+              if (!on && fGrade && !classGrades.includes(fGrade)) setFGrade(0);
             }} />
           <span className="text-xs">
             <b className="text-accent-900">Ujian eksternal / tryout</b> — peserta umum (calon siswa) masuk tanpa akun:
