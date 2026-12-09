@@ -129,36 +129,28 @@ export default function AsesmenPage() {
     () => [...new Set(classes.map((c) => c.gradeLevel))].sort((a, b) => a - b),
     [classes],
   );
-<<<<<<< HEAD
-  /** Opsi jenjang di form: asesmen internal mengikuti rombel yang ada;
-   *  ujian eksternal/tryout menambah Kelas 6 — sasaran tryout SD calon siswa. */
-  const jenjangOptions = useMemo(
-    () => (fExternal ? [...new Set([6, ...jenjangs])].sort((a, b) => a - b) : jenjangs),
-    [fExternal, jenjangs],
-  );
-=======
-  // Jenjang untuk navigasi/filter — termasuk jenjang asesmen yang sudah ada
-  // (mis. tryout eksternal kelas 6, yang tidak punya rombel di sekolah).
+  // Jenjang untuk navigasi/filter — jenjang rombel + jenjang yang dipakai asesmen
+  // yang sudah ada + Kelas 6 (selalu tampil sebagai pintu masuk tryout SD calon
+  // siswa — pesertanya memang belum punya rombel di sini).
   const jenjangs = useMemo(
     () =>
       [
         ...new Set(
           [
             ...classGrades,
+            6,
             ...items.map((a) => a.exams?.[0]?.gradeLevel ?? a.class?.gradeLevel ?? 0),
           ].filter((g) => g > 0),
         ),
       ].sort((a, b) => a - b),
     [classGrades, items],
   );
-  // Jenjang di form: internal = jenjang rombel saja; eksternal/tryout boleh
-  // kelas 6 — pesertanya calon siswa SD yang memang belum punya rombel di sini.
-  const formJenjangs = useMemo(() => {
-    const g = new Set(fExternal ? jenjangs : classGrades);
-    if (fExternal) g.add(6);
-    return [...g].sort((a, b) => a - b);
-  }, [jenjangs, classGrades, fExternal]);
->>>>>>> 575114c3dd30c1bc8116307af0a667f979a5eca5
+  // Jenjang di form: internal = jenjang rombel saja; eksternal/tryout bebas
+  // memakai jenjang mana pun yang tampil di navigasi (termasuk kelas 6).
+  const formJenjangs = useMemo(
+    () => (fExternal ? jenjangs : classGrades),
+    [fExternal, jenjangs, classGrades],
+  );
   const rombelOf = useMemo(
     () => classes.filter((c) => !fGrade || c.gradeLevel === fGrade),
     [classes, fGrade],
@@ -298,13 +290,8 @@ export default function AsesmenPage() {
             required
           >
             <option value={0}>— pilih —</option>
-<<<<<<< HEAD
-            {jenjangOptions.map((g) => (
-              <option key={g} value={g}>Kelas {g}{g === 6 && fExternal ? ' (SD — tryout)' : ''}</option>
-=======
             {formJenjangs.map((g) => (
-              <option key={g} value={g}>Kelas {g}</option>
->>>>>>> 575114c3dd30c1bc8116307af0a667f979a5eca5
+              <option key={g} value={g}>Kelas {g}{!classGrades.includes(g) ? ' (SD — tryout)' : ''}</option>
             ))}
           </Select>
         </Field>
@@ -330,7 +317,7 @@ export default function AsesmenPage() {
               const on = e.target.checked;
               setFExternal(on);
               // Kelas 6 hanya sah untuk eksternal — reset bila kembali internal.
-              if (!on && fGrade && !jenjangs.includes(fGrade)) setFGrade(0);
+              if (!on && fGrade && !classGrades.includes(fGrade)) setFGrade(0);
             }} />
           <span className="text-xs">
             <b className="text-accent-900">Ujian eksternal / tryout</b> — peserta umum (calon siswa) masuk tanpa akun:
@@ -480,6 +467,9 @@ export default function AsesmenPage() {
                 <button key={g} type="button" onClick={() => setFJenjang(String(g))}
                   className="group rounded-2xl border border-sand-200 bg-white p-5 text-center shadow-card transition hover:border-primary-400 hover:shadow-lg">
                   <p className="text-2xl font-black text-primary-800">Kelas {g}</p>
+                  {!classGrades.includes(g) ? (
+                    <p className="mt-0.5 text-[10px] font-black uppercase tracking-wide text-accent-700">SD — tryout eksternal</p>
+                  ) : null}
                   <p className="mt-1 text-xs font-bold text-sand-500">{n} asesmen {fTypeFilter}</p>
                   <p className="mt-2 text-xs font-bold text-primary-600 opacity-0 transition group-hover:opacity-100">Pilih →</p>
                 </button>
