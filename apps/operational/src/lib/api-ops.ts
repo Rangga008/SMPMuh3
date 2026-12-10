@@ -100,6 +100,11 @@ export interface TeacherSession {
 }
 export const getMyTeachingToday = (date?: string) =>
   req<{ date: string; dayOfWeek: number; sessions: TeacherSession[] }>(`/ops/attendance/my-today${date ? `?date=${date}` : ''}`);
+export interface TeachingWeekDay { date: string; dayOfWeek: number; sessions: TeacherSession[] }
+/** Jadwal mengajar seminggu (Sen–Sab) + status terabsen per tanggal — SATU request.
+ *  Menggantikan pola 6× my-today yang membebani throttle per-IP sekolah (NAT). */
+export const getMyTeachingWeek = (week?: string) =>
+  req<{ weekStart: string; days: TeachingWeekDay[] }>(`/ops/attendance/my-week${week ? `?week=${week}` : ''}`);
 export interface ClassAttendanceRow {
   id: string; name: string; nis?: string | null; status: string; note?: string | null;
 }

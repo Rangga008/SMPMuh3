@@ -272,6 +272,11 @@ export class OpsController {
   myToday(@CurrentUser() u: AuthUser, @Query('date') date?: string) {
     return this.ops.teacherToday(u.id, date);
   }
+  @Get('attendance/my-week')
+  @RequirePermission(PERMISSIONS.ATTENDANCE_READ)
+  myWeek(@CurrentUser() u: AuthUser, @Query('week') week?: string) {
+    return this.ops.teacherWeek(u.id, week);
+  }
   @Get('attendance/class')
   @RequirePermission(PERMISSIONS.ATTENDANCE_READ)
   classAttendance(@Query('classId') c: string, @Query('date') d: string) {

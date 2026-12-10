@@ -1127,6 +1127,57 @@ export class OpsService {
     return { employee: emp, date, dayOfWeek: dow, sessions, year };
   }
 
+  /** Jadwal mengajar SEMINGGU penuh (Sen–Sab) + status terabsen per tanggal,
+   *  dalam satu kueri — pengganti pola 6× my-today di web yang membebani
+   *  throttle per-IP (sekolah memakai NAT: semua guru berbagi bujet 300/menit).
+   *  Param `week` boleh tanggal mana pun dalam pekan yang dimaksud. */
+  async teacherWeek(userId: string, weekIso?: string) {
+    const emp = await this.prisma.employee.findUnique({ where: { userId } });
+    if (!emp) throw new NotFoundException('Akun belum tertaut pegawai.');
+    const year = await this.prisma.academicYear.findFirst({ where: { isActive: true } });
+    if (!year) throw new BadRequestException('Tahun ajaran aktif tidak ada.');
+    // Aritmetika tanggal murni kalender (UTC midnight) — aman dari geseran zona.
+    const base = weekIso ? toDateOnly(weekIso) : new Date();
+    const wib = new Date(base.toLocaleString('en-US', { timeZone: WIB }));
+    const dow0 = wib.getDay() || 7; // 1=Sen … 7=Min
+    const monday = new Date(Date.UTC(wib.getFullYear(), wib.getMonth(), wib.getDate() - (dow0 - 1)));
+    const iso = (d: Date) => d.toISOString().slice(0, 10);
+    const dates = Array.from({ length: 6 }, (_, i) => {
+      const d = new Date(monday);
+      d.setUTCDate(d.getUTCDate() + i);
+      return d;
+    });
+    const assignments = await this.prisma.teachingAssignment.findMany({
+      where: { employeeId: emp.id, academicYearId: year.id },
+      include: { class: true, subject: true, schedules: true },
+    });
+    // Kumpulkan sesi per hari-dalam-minggu — jadwal berulang mingguan sesuai skema.
+    const classIds = [...new Set(assignments.map((a) => a.class.id))];
+    const takenRows = classIds.length
+      ? await this.prisma.attendanceRecord.findMany({
+          where: { classId: { in: classIds }, date: { in: dates } },
+          select: { classId: true, date: true },
+          distinct: ['classId', 'date'],
+        })
+      : [];
+    const takenSet = new Set(takenRows.map((r) => `${r.classId}|${iso(new Date(r.date))}`));
+    const days = dates.map((d, i) => {
+      const dow = i + 1; // Sen=1 … Sab=6
+      const sessions = assignments
+        .filter((a) => a.schedules.some((sc) => sc.day === dow))
+        .flatMap((a) =>
+          a.schedules.filter((sc) => sc.day === dow).map((sc) => ({
+            assignmentId: a.id, class: a.class, subject: a.subject,
+            startMinute: sc.startMinute, endMinute: sc.endMinute, room: sc.room,
+            taken: takenSet.has(`${a.class.id}|${iso(d)}`),
+          })),
+        )
+        .sort((a, b) => a.startMinute - b.startMinute);
+      return { date: iso(d), dayOfWeek: dow, sessions };
+    });
+    return { employee: emp, year, weekStart: iso(monday), days };
+  }
+
   /** Siswa satu kelas + status absen tanggal tsb — prefill PRESENT utk auto-absen. */
   async classAttendance(classId: string, dateIso: string) {
     const cls = await this.prisma.class.findUniqueOrThrow({ where: { id: classId } });

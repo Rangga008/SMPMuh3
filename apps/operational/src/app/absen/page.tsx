@@ -200,7 +200,17 @@ export default function AbsenPage() {
         </div>
 
         {err ? (
-          <div className="mt-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{err}</div>
+          /tertaut/i.test(err) ? (
+            <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4 text-center">
+              <p className="text-xs font-bold uppercase tracking-wider text-amber-600">Absen personal tidak tersedia</p>
+              <p className="mt-1.5 text-sm text-amber-700">
+                Akun ini belum tertaut ke data pegawai — hubungi admin agar akun Anda ditautkan.
+                Halaman ini hanya bisa dipakai oleh akun guru/pegawai yang sudah tertaut.
+              </p>
+            </div>
+          ) : (
+            <div className="mt-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{err}</div>
+          )
         ) : null}
         {msg ? (
           <div className="mt-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{msg}</div>
@@ -208,7 +218,7 @@ export default function AbsenPage() {
         {!data && !err && <p className="mt-6 text-center text-sm text-sand-400">Memuat…</p>}
 
         {data ? (
-          <div className="lg:grid lg:grid-cols-[minmax(340px,420px),1fr] lg:items-start lg:gap-5">
+          <div className="lg:grid lg:grid-cols-[minmax(340px,420px)_1fr] lg:items-start lg:gap-5">
             {/* Kolom kiri — status hari ini + pengajuan izin (sticky di desktop) */}
             <div className="lg:sticky lg:top-4">
               {/* ---- STATUS HARI INI — kartu ringkas ala aplikasi HP ---- */}

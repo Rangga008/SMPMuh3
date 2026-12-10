@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Shell } from '@/components/shell';
-import { getMyTeachingToday, type TeacherSession } from '@/lib/api-ops';
+import { getMyTeachingWeek, type TeacherSession, type TeachingWeekDay } from '@/lib/api-ops';
 import { ApiError } from '@/lib/api';
 import { cn } from '@smpmuh3/ui';
 
@@ -48,72 +48,70 @@ export default function JadwalMengajarPage() {
   const today = todayIso();
   const [selected, setSelected] = useState(today);
   const [month, setMonth] = useState(() => today.slice(0, 7)); // yyyy-mm
-  /** Struktur mingguan berulang per hari-dalam-minggu (0=Min..6=Sab) —
-   *  jadwal guru berulang mingguan, jadi satu pekan mewakili semua tanggal. */
-  const [weekPattern, setWeekPattern] = useState<Record<number, TeacherSession[]>>({});
-  /** Sesi per tanggal spesifik — memuat status `taken` akurat untuk tanggal itu. */
-  const [byDate, setByDate] = useState<Record<string, TeacherSession[]>>({});
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  /** Cache pekan: Senin-iso → data/error — SATU request per pekan via my-week
+   *  (menggantikan 6× my-today + prefetch per tanggal yang membebani throttle). */
+  const [weeks, setWeeks] = useState<Record<string, { days?: TeachingWeekDay[]; error?: string }>>({});
+  const [unlinked, setUnlinked] = useState(false);
   const stripRef = useRef<HTMLDivElement>(null);
-  const loadSeq = useRef(0);
+  const inflight = useRef(new Set<string>());
+
+  // Pekan yang memuat tanggal terpilih — pemicu tunggal request jadwal.
+  const needWeek = weekStartIso(selected);
+  const weekData = weeks[needWeek];
+  const loading = !weekData && !unlinked;
+  const error = unlinked
+    ? 'Akun belum tertaut pegawai.'
+    : weekData?.error ?? null;
 
   const sessions: TeacherSession[] =
-    byDate[selected] ?? weekPattern[parseIso(selected).getDay()] ?? [];
+    weekData?.days?.find((d) => d.date === selected)?.sessions ?? [];
 
-  const load = useCallback(async () => {
-    const seq = ++loadSeq.current;
-    setLoading(true);
-    setError(null);
+  /** Pola hari-dalam-minggu untuk titik strip — sah untuk bulan mana pun karena
+   *  jadwal berulang mingguan sesuai skema (schedules.day). */
+  const dotPattern = useMemo(() => {
+    const src = Object.values(weeks).find((w) => w.days)?.days;
+    const pat: Record<number, TeacherSession[]> = {};
+    if (src) {
+      for (const d of src) pat[parseIso(d.date).getDay()] = d.sessions;
+    }
+    return pat;
+  }, [weeks]);
+
+  const ensureWeek = useCallback(
+    (w: string, force = false) => {
+      if (unlinked) return;
+      if (!force && (weeks[w] || inflight.current.has(w))) return;
+      inflight.current.add(w);
+      getMyTeachingWeek(w)
+        .then((r) => setWeeks((ws) => ({ ...ws, [w]: { days: r.days } })))
+        .catch((e) => {
+          const msg = e instanceof ApiError
+            ? /too many/i.test(e.message)
+              ? 'Terlalu banyak permintaan ke server dalam semenit terakhir — tunggu ±1 menit lalu muat ulang halaman.'
+              : e.message
+            : 'Gagal memuat jadwal.';
+          if (/tertaut pegawai/i.test(msg)) setUnlinked(true);
+          setWeeks((ws) => ({ ...ws, [w]: { error: msg } }));
+        })
+        .finally(() => inflight.current.delete(w));
+    },
+    [unlinked, weeks],
+  );
+
+  useEffect(() => {
+    ensureWeek(needWeek);
+  }, [needWeek, ensureWeek]);
+
+  /** Muat ulang — kembali ke hari ini dan segarkan pekannya secara paksa. */
+  const load = useCallback(() => {
     const t = todayIso();
     setSelected(t);
     setMonth(t.slice(0, 7));
-    try {
-      // Satu pekan penuh (Sen–Sab) — pola berulang untuk semua minggu.
-      const monday = weekStartIso(t);
-      const days = Array.from({ length: 6 }, (_, i) => addDays(monday, i));
-      const results = await Promise.all(
-        days.map((d) =>
-          getMyTeachingToday(d)
-            .then((r) => [d, r.sessions] as const)
-            .catch(() => [d, [] as TeacherSession[]] as const),
-        ),
-      );
-      if (seq !== loadSeq.current) return;
-      const pattern: Record<number, TeacherSession[]> = {};
-      const cache: Record<string, TeacherSession[]> = {};
-      for (const [d, ss] of results) {
-        pattern[parseIso(d).getDay()] = ss;
-        cache[d] = ss; // status taken tanggal-tanggal ini sah
-      }
-      setWeekPattern(pattern);
-      setByDate(cache);
-    } catch (e) {
-      if (seq !== loadSeq.current) return;
-      setError(e instanceof ApiError ? e.message : 'Gagal memuat jadwal.');
-    } finally {
-      if (seq === loadSeq.current) setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    load();
-  }, [load]);
-
-  /** Muat sesi tanggal spesifik (status taken akurat) bila belum di-cache. */
-  const ensureDate = useCallback(
-    (iso: string) => {
-      if (byDate[iso] !== undefined) return;
-      getMyTeachingToday(iso)
-        .then((r) => setByDate((m) => ({ ...m, [iso]: r.sessions })))
-        .catch(() => {}); // pola mingguan tetap tampil
-    },
-    [byDate],
-  );
+    ensureWeek(weekStartIso(t), true);
+  }, [ensureWeek]);
 
   const select = (iso: string) => {
     setSelected(iso);
-    ensureDate(iso);
   };
 
   const setMonthKeep = (ym: string) => {
@@ -155,8 +153,8 @@ export default function JadwalMengajarPage() {
   };
 
   const totalWeek = useMemo(
-    () => Object.values(weekPattern).reduce((a, s) => a + s.length, 0),
-    [weekPattern],
+    () => Object.values(dotPattern).reduce((a, ss) => a + ss.length, 0),
+    [dotPattern],
   );
 
   return (
@@ -201,7 +199,7 @@ export default function JadwalMengajarPage() {
             const d = parseIso(iso);
             const isSel = iso === selected;
             const isToday = iso === today;
-            const has = (weekPattern[d.getDay()] ?? []).length > 0;
+            const has = (dotPattern[d.getDay()] ?? []).length > 0;
             const sunday = d.getDay() === 0;
             return (
               <button
