@@ -96,7 +96,7 @@ export const downloadRecapXlsx = (classId: string, from: string, to: string) =>
 
 export interface TeacherSession {
   assignmentId: string; class: ClassView; subject: { id: string; name: string; code: string };
-  startMinute: number; endMinute: number; room?: string | null;
+  startMinute: number; endMinute: number; room?: string | null; taken?: boolean;
 }
 export const getMyTeachingToday = (date?: string) =>
   req<{ date: string; dayOfWeek: number; sessions: TeacherSession[] }>(`/ops/attendance/my-today${date ? `?date=${date}` : ''}`);

@@ -1,9 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Input } from '@smpmuh3/ui';
 import { Shell } from '@/components/shell';
-import { PageTitle, Widget } from '@/components/widgets';
 import {
   clearClassAttendance,
   getClassAttendance,
@@ -16,17 +16,34 @@ import { ApiError, listClasses, listAcademicYears } from '@/lib/api';
 import { cn } from '@smpmuh3/ui';
 import { useConfirm } from '@/components/confirm-dialog';
 
+// ---- Tanggal — semua perhitungan di zona waktu LOKAL pengguna.
+// (new Date().toISOString() memakai UTC — terbukti menggeser tanggal mundur
+// di WIB: panah ‹ › tidak bergerak/melompat dua hari. Jangan dipakai lagi.)
+const isoLocal = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const todayIso = () => isoLocal(new Date());
+const parseIso = (iso: string) => new Date(`${iso}T00:00:00`);
+const shift = (iso: string, days: number) => {
+  const d = parseIso(iso);
+  d.setDate(d.getDate() + days);
+  return isoLocal(d);
+};
+
 const mm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}.${String(m % 60).padStart(2, '0')}`;
 const DOW_FULL = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+const DOW_SHORT = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+const MONTHS_FULL = [
+  'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
+];
 const fmtDate = (iso: string) => {
-  const d = new Date(`${iso}T00:00:00`);
+  const d = parseIso(iso);
   return `${DOW_FULL[d.getDay()]}, ${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
 };
-const shift = (iso: string, days: number) => {
-  const d = new Date(`${iso}T00:00:00`);
-  d.setDate(d.getDate() + days);
-  return d.toISOString().slice(0, 10);
+const fmtDateLong = (iso: string) => {
+  const d = parseIso(iso);
+  return `${DOW_FULL[d.getDay()]}, ${d.getDate()} ${MONTHS_FULL[d.getMonth()]} ${d.getFullYear()}`;
 };
 
 const STATUSES = ['PRESENT', 'SICK', 'PERMIT', 'ABSENT'] as const;
@@ -43,11 +60,28 @@ const STATUS_ACTIVE_CLS: Record<string, string> = {
   ABSENT: 'bg-red-600 text-white border-red-600',
 };
 
-export default function AbsenKelasPage() {
+/** Senin pertama pekan (Sen–Sab) yang memuat tanggal iso. */
+const weekStartIso = (iso: string) => {
+  const d = parseIso(iso);
+  const dow = d.getDay() || 7; // 1=Sen
+  d.setDate(d.getDate() - (dow - 1));
+  return isoLocal(d);
+};
+
+function AbsenKelasInner() {
   const { confirm, dialog } = useConfirm();
-  const today = new Date().toISOString().slice(0, 10);
-  const [date, setDate] = useState(today);
+  const params = useSearchParams();
+  const today = todayIso();
+  // Deep-link dari Jadwal Mengajar (?date=…&kelas=…) — diterapkan sekali saat muat.
+  const initDate = useRef(params.get('date'));
+  const initKelas = useRef(params.get('kelas'));
+  const [date, setDate] = useState(() => {
+    const d = initDate.current;
+    return d && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : todayIso();
+  });
   const [sessions, setSessions] = useState<TeacherSession[]>([]);
+  const [schedErr, setSchedErr] = useState<string | null>(null);
+  const [weekSessions, setWeekSessions] = useState<Record<string, TeacherSession[] | undefined>>({});
   const [classId, setClassId] = useState('');
   const [rows, setRows] = useState<ClassAttendanceRow[]>([]);
   const [search, setSearch] = useState('');
@@ -60,8 +94,14 @@ export default function AbsenKelasPage() {
   const [allClasses, setAllClasses] = useState<{ id: string; name: string }[]>([]);
   const [otherOpen, setOtherOpen] = useState(false);
 
+  // Strip pekan — Senin..Sabtu yang memuat tanggal terpilih.
+  const weekDays = useMemo(() => {
+    const start = weekStartIso(date);
+    return Array.from({ length: 6 }, (_, i) => shift(start, i));
+  }, [date]);
+
+  // Daftar kelas — sekali per sesi.
   useEffect(() => {
-    getMyTeachingToday(date).then((r) => setSessions(r.sessions)).catch(() => setSessions([]));
     listAcademicYears()
       .then((ys) => {
         const y = ys.find((x) => x.isActive) ?? ys[0];
@@ -70,7 +110,47 @@ export default function AbsenKelasPage() {
       })
       .then(setAllClasses)
       .catch(() => {});
+  }, []);
+
+  // Jadwal hari terpilih.
+  useEffect(() => {
+    let live = true;
+    setSchedErr(null);
+    getMyTeachingToday(date)
+      .then((r) => {
+        if (!live) return;
+        setSessions(r.sessions);
+        setWeekSessions((m) => ({ ...m, [date]: r.sessions }));
+      })
+      .catch((e) => {
+        if (!live) return;
+        setSessions([]);
+        setSchedErr(e instanceof ApiError ? e.message : 'Gagal memuat jadwal.');
+      });
+    return () => { live = false; };
   }, [date]);
+
+  // Prefetch titik jadwal untuk strip pekan — seperti aplikasi HP.
+  useEffect(() => {
+    let live = true;
+    const missing = weekDays.filter((d) => weekSessions[d] === undefined && d !== date);
+    if (!missing.length) return;
+    Promise.all(
+      missing.map((d) =>
+        getMyTeachingToday(d)
+          .then((r) => [d, r.sessions] as const)
+          .catch(() => [d, undefined] as const),
+      ),
+    ).then((pairs) => {
+      if (!live) return;
+      setWeekSessions((m) => {
+        const next = { ...m };
+        for (const [d, ss] of pairs) next[d] = ss as TeacherSession[] | undefined;
+        return next;
+      });
+    });
+    return () => { live = false; };
+  }, [weekDays, weekSessions, date]);
 
   const pickSeq = useRef(0);
   const pickClass = useCallback(
@@ -100,7 +180,16 @@ export default function AbsenKelasPage() {
     [date],
   );
 
+  // Terapkan kelas deep-link sekali saat halaman dibuka dari Jadwal Mengajar.
+  const deepLinkDone = useRef(false);
+  useEffect(() => {
+    if (deepLinkDone.current || !initKelas.current) return;
+    deepLinkDone.current = true;
+    pickClass(initKelas.current);
+  }, [pickClass]);
+
   const changeDate = (d: string) => {
+    if (!d) return;
     setDate(d);
     setRows([]);
     setClassId('');
@@ -126,6 +215,11 @@ export default function AbsenKelasPage() {
       });
       setNotice(`Absen ${rows.length} siswa tersimpan.`);
       setTaken(true);
+      // Segarkan status terabsen di kartu jadwal.
+      getMyTeachingToday(date).then((r) => {
+        setSessions(r.sessions);
+        setWeekSessions((m) => ({ ...m, [date]: r.sessions }));
+      }).catch(() => {});
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Gagal menyimpan.');
     } finally {
@@ -141,26 +235,73 @@ export default function AbsenKelasPage() {
   const otherClasses = allClasses.filter((c) => !sessions.some((s) => s.class.id === c.id));
   const pickedSession = sessions.find((s) => s.class.id === classId);
   const pickedName = pickedSession?.class.name ?? allClasses.find((c) => c.id === classId)?.name ?? '';
+  const isToday = date === today;
 
   return (
     <Shell>
-      <PageTitle title="Absen Kelas" subtitle="Pilih tanggal, ketuk kelas dari jadwal Anda, lalu tandai siswa yang tidak hadir." />
-      {error ? <p role="alert" className="mb-4 rounded-xl bg-red-50 px-4 py-3 text-sm font-medium text-red-700">{error}</p> : null}
-      {notice ? <p role="status" className="mb-4 rounded-xl bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-700">{notice}</p> : null}
+      {/* Kolom tengah ala aplikasi HP — nyaman di layar ponsel maupun desktop. */}
+      <div className="mx-auto w-full max-w-2xl">
+        <p className="mb-1 text-center text-xl font-extrabold text-sand-900">Absen Kelas</p>
+        <p className="mb-4 text-center text-xs text-sand-500">
+          Ketuk tanggal, pilih kelas dari jadwal Anda, lalu tandai siswa yang tidak hadir.
+        </p>
 
-      {/* Tanggal — geser harian cepat */}
-      <div className="mb-4 flex items-center gap-2 rounded-2xl border border-sand-200 bg-white p-3 shadow-card">
-        <button
-          type="button"
-          aria-label="Hari sebelumnya"
-          onClick={() => changeDate(shift(date, -1))}
-          className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-sand-100 text-lg font-bold text-sand-700 active:bg-sand-200"
-        >
-          ‹
-        </button>
-        <label className="min-w-0 flex-1 cursor-pointer text-center">
-          <span className="block text-sm font-bold text-sand-900">{fmtDate(date)}</span>
-          <span className="text-[11px] text-sand-400">{date === today ? 'Hari ini — ketuk untuk ganti tanggal' : 'Ketuk untuk ganti tanggal'}</span>
+        {error ? <p role="alert" className="mb-4 rounded-xl bg-red-50 px-4 py-3 text-sm font-medium text-red-700">{error}</p> : null}
+        {notice ? <p role="status" className="mb-4 rounded-xl bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-700">{notice}</p> : null}
+
+        {/* Strip tanggal ala HP — sepekan Sen–Sab, titik = ada jadwal. */}
+        <div className="mb-2 flex items-center gap-1.5">
+          <button
+            type="button"
+            aria-label="Pekan sebelumnya"
+            onClick={() => changeDate(shift(date, -7))}
+            className="flex size-9 shrink-0 items-center justify-center rounded-full text-lg font-bold text-sand-500 active:bg-sand-100"
+          >
+            ‹
+          </button>
+          <div className="grid flex-1 grid-cols-6 gap-1">
+            {weekDays.map((d) => {
+              const dt = parseIso(d);
+              const active = d === date;
+              const hasSession = (weekSessions[d]?.length ?? 0) > 0;
+              return (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => changeDate(d)}
+                  aria-current={active ? 'date' : undefined}
+                  className={cn(
+                    'flex flex-col items-center rounded-2xl px-1 py-2 transition-colors',
+                    active ? 'bg-primary-700 text-white shadow-card' : 'text-sand-600 active:bg-sand-100',
+                  )}
+                >
+                  <span className={cn('text-[10px] font-bold uppercase', active ? 'text-primary-100' : 'text-sand-400')}>
+                    {DOW_SHORT[dt.getDay()]}
+                  </span>
+                  <span className={cn('text-base font-extrabold leading-6', active ? 'text-white' : 'text-sand-800')}>
+                    {dt.getDate()}
+                  </span>
+                  <span className={cn('mt-0.5 size-1.5 rounded-full', hasSession ? (active ? 'bg-white' : 'bg-primary-500') : 'bg-transparent')} />
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            aria-label="Pekan berikutnya"
+            onClick={() => changeDate(shift(date, 7))}
+            className="flex size-9 shrink-0 items-center justify-center rounded-full text-lg font-bold text-sand-500 active:bg-sand-100"
+          >
+            ›
+          </button>
+        </div>
+
+        {/* Tanggal terpilih — ketuk untuk buka date picker. */}
+        <label className="mb-5 block cursor-pointer text-center">
+          <span className="text-sm font-bold text-sand-700">
+            {sessions.length ? `${sessions.length} jadwal pada ` : ''}{fmtDateLong(isToday ? today : date)}
+            {isToday ? <span className="ml-1.5 rounded-full bg-primary-100 px-2 py-0.5 text-[10px] font-extrabold uppercase text-primary-700">Hari ini</span> : null}
+          </span>
           <input
             type="date"
             value={date}
@@ -169,238 +310,287 @@ export default function AbsenKelasPage() {
             aria-label="Pilih tanggal absen"
           />
         </label>
-        <button
-          type="button"
-          aria-label="Hari berikutnya"
-          onClick={() => changeDate(shift(date, 1))}
-          className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-sand-100 text-lg font-bold text-sand-700 active:bg-sand-200"
-        >
-          ›
-        </button>
-      </div>
 
-      {/* Kelas dari jadwal mengajar */}
-      {!classId ? (
-        <>
-          <p className="mb-2 text-xs font-bold uppercase tracking-wider text-sand-500">
-            Jadwal mengajar Anda {date === today ? 'hari ini' : 'tanggal ini'}
-          </p>
-          {sessions.length === 0 ? (
-            <Widget title="Tidak ada jadwal">
-              <p className="px-1 py-2 text-sm text-sand-500">
-                Tidak ada jadwal mengajar Anda di tanggal ini — lupa absen kemarin? Pilih tanggal lain, atau buka <b>kelas lain</b> di bawah.
-              </p>
-            </Widget>
-          ) : (
-            <div className="grid gap-2.5 sm:grid-cols-2">
-              {sessions.map((s) => (
-                <button
-                  key={s.assignmentId}
-                  type="button"
-                  onClick={() => pickClass(s.class.id)}
-                  className="flex items-center gap-3 rounded-2xl border border-sand-200 bg-white p-4 text-left shadow-card transition-colors active:border-primary-300 active:bg-primary-50"
-                >
-                  <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-primary-700 text-sm font-extrabold text-white">
-                    {s.class.name.replace(/\D/g, '') || s.class.name.slice(0, 2)}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate font-bold text-sand-900">
-                      {s.class.name} · {s.subject.name}
-                    </span>
-                    <span className="block text-xs text-sand-500">
-                      {mm(s.startMinute)}–{mm(s.endMinute)}
-                    </span>
-                  </span>
-                  <span aria-hidden className="text-sand-300">›</span>
-                </button>
-              ))}
-            </div>
-          )}
-
-          {otherClasses.length ? (
-            <div className="mt-5">
-              <button
-                type="button"
-                onClick={() => setOtherOpen((v) => !v)}
-                aria-expanded={otherOpen}
-                className="flex w-full items-center justify-between rounded-2xl border border-dashed border-sand-300 bg-sand-50 px-4 py-3 text-sm font-semibold text-sand-600"
-              >
-                Kelas lain ({otherClasses.length}) — untuk absen cadangan/admin
-                <span aria-hidden className={cn('transition-transform', otherOpen && 'rotate-180')}>▾</span>
-              </button>
-              {otherOpen ? (
-                <div className="mt-2 grid gap-2 sm:grid-cols-3">
-                  {otherClasses.map((c) => (
-                    <button
-                      key={c.id}
-                      type="button"
-                      onClick={() => pickClass(c.id)}
-                      className="flex items-center gap-3 rounded-2xl border border-sand-200 bg-white p-3 text-left shadow-card transition-colors active:border-primary-300 active:bg-primary-50"
-                    >
-                      <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-sand-200 text-xs font-extrabold text-sand-700">
-                        {c.name.replace(/\D/g, '') || c.name.slice(0, 2)}
-                      </span>
-                      <span className="min-w-0 flex-1 truncate text-sm font-bold text-sand-900">{c.name}</span>
-                      <span aria-hidden className="text-sand-300">›</span>
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-            </div>
-          ) : null}
-        </>
-      ) : (
-        <>
-          {/* Header kelas terpilih */}
-          <div className="mb-3 flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => { setClassId(''); setRows([]); }}
-              className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-sand-200 bg-white text-sand-600 shadow-card"
-              aria-label="Kembali ke pilihan kelas"
-            >
-              ‹
-            </button>
-            <div className="min-w-0 flex-1">
-              <p className="truncate font-extrabold text-sand-900">
-                {pickedName}
-                {pickedSession ? <span className="font-medium text-sand-500"> · {pickedSession.subject.name}</span> : null}
-              </p>
-              <p className="text-xs text-sand-500">
-                {rows.length} siswa{taken ? ` · sudah diabsen${takenBy ? ` oleh ${takenBy}` : ''} — simpan lagi untuk revisi` : ''}
-              </p>
-            </div>
-            {taken ? (
-              <>
-                <Badge tone="primary">Terabsen</Badge>
-                <button
-                  type="button"
-                  title="Hapus seluruh absen kelas ini tanggal ini"
-                  onClick={async () => {
-                    if (!(await confirm(`Hapus absen ${pickedName} tanggal ${fmtDate(date)}? Data bisa diisi ulang.`))) return;
-                    setBusy(true);
-                    try {
-                      await clearClassAttendance(classId, date);
-                      pickClass(classId);
-                      setNotice('Absen kelas dikosongkan.');
-                    } catch (e) { setError(e instanceof ApiError ? e.message : 'Gagal menghapus.'); }
-                    finally { setBusy(false); }
-                  }}
-                  className="shrink-0 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-600 active:bg-red-100"
-                >
-                  Reset
-                </button>
-              </>
-            ) : null}
-          </div>
-
-          {loading ? (
-            <p className="py-8 text-center text-sm text-sand-500">Memuat daftar siswa…</p>
-          ) : rows.length ? (
-            <>
-              <div className="mb-3 flex items-center gap-2">
-                <Input
-                  type="search"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Cari nama / NIS…"
-                  className="flex-1"
-                />
-                <button
-                  type="button"
-                  onClick={() => setRows((rs) => rs.map((s) => ({ ...s, status: 'PRESENT' })))}
-                  className="shrink-0 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs font-bold text-emerald-700"
-                >
-                  Semua Hadir
-                </button>
+        {/* Daftar sesi / form absen */}
+        {!classId ? (
+          <>
+            {sessions.length === 0 ? (
+              <div className="rounded-2xl border border-sand-200 bg-white p-6 text-center shadow-card">
+                {schedErr ? (
+                  <>
+                    <p className="text-xs font-bold uppercase tracking-wider text-amber-600">Jadwal tidak dapat dimuat</p>
+                    <p className="mt-2 text-sm text-amber-700">
+                      {schedErr}
+                      {schedErr.includes('pegawai')
+                        ? ' — hubungi admin agar akun Anda ditautkan ke data pegawai. Anda tetap bisa mengabsen lewat kelas lain di bawah.'
+                        : ''}
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-xs font-bold uppercase tracking-wider text-sand-400">Tidak ada jadwal</p>
+                    <p className="mt-2 text-sm text-sand-500">
+                      Tidak ada jadwal mengajar Anda di tanggal ini — lupa absen kemarin? Pilih tanggal lain di strip atas, atau buka <b>kelas lain</b> di bawah.
+                    </p>
+                  </>
+                )}
               </div>
-
-              {/* Roster — kartu per siswa, tombol status besar */}
-              <ul className="space-y-2 pb-24">
-                {filtered.map((s) => (
-                  <li key={s.id} className="rounded-2xl border border-sand-200 bg-white p-3 shadow-card">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-bold text-sand-900">{s.name}</p>
-                        <p className="text-xs text-sand-500">{s.nis ?? '—'}</p>
-                      </div>
-                      <div className="flex shrink-0 gap-1">
-                        {STATUSES.map((st) => (
-                          <button
-                            key={st}
-                            type="button"
-                            title={STATUS_LABEL[st]}
-                            onClick={() => setStatus(s.id, st)}
-                            className={cn(
-                              'flex size-9 items-center justify-center rounded-xl border text-sm font-extrabold transition-colors',
-                              s.status === st
-                                ? STATUS_ACTIVE_CLS[st]
-                                : 'border-sand-200 bg-sand-50 text-sand-400 active:bg-sand-200',
-                            )}
-                          >
-                            {STATUS_SHORT[st]}
-                          </button>
-                        ))}
-                        {taken ? (
-                          <button
-                            type="button"
-                            title="Hapus absen siswa ini tanggal ini"
-                            onClick={async () => {
-                              if (!(await confirm(`Hapus absen ${s.name}?`))) return;
-                              try {
-                                await clearClassAttendance(classId, date, s.id);
-                                pickClass(classId);
-                              } catch (e) { setError(e instanceof ApiError ? e.message : 'Gagal menghapus.'); }
-                            }}
-                            className="flex size-9 items-center justify-center rounded-xl border border-sand-200 bg-sand-50 text-xs font-bold text-sand-400 active:bg-red-50 active:text-red-600"
-                          >
-                            ✕
-                          </button>
-                        ) : null}
-                      </div>
-                    </div>
-                    {s.status !== 'PRESENT' ? (
-                      <Input
-                        value={s.note ?? ''}
-                        onChange={(e) => setRows((rs) => rs.map((x) => (x.id === s.id ? { ...x, note: e.target.value } : x)))}
-                        placeholder={`Catatan ${STATUS_LABEL[s.status]} (opsional)…`}
-                        className="mt-2"
-                      />
-                    ) : null}
-                  </li>
-                ))}
-                {filtered.length === 0 ? (
-                  <li className="py-8 text-center text-sm text-sand-500">Tidak ada siswa cocok dengan pencarian.</li>
-                ) : null}
-              </ul>
-
-              {/* Bar simpan sticky — di atas bottom-nav */}
-              <div className="fixed inset-x-0 bottom-[57px] z-30 border-t border-sand-200 bg-white/95 px-4 py-2.5 backdrop-blur lg:bottom-0">
-                <div className="mx-auto flex max-w-6xl items-center gap-3">
-                  <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
-                    {STATUSES.filter((st) => counts[st]).map((st) => (
-                      <span key={st} className={cn('rounded-lg px-2 py-1 text-[11px] font-bold text-white', STATUS_ACTIVE_CLS[st])}>
-                        {STATUS_LABEL[st]} {counts[st]}
+            ) : (
+              <div className="space-y-2.5">
+                {sessions.map((s) => (
+                  <button
+                    key={s.assignmentId}
+                    type="button"
+                    onClick={() => pickClass(s.class.id)}
+                    className="flex w-full items-center gap-3.5 rounded-2xl border border-sand-200 bg-white p-4 text-left shadow-card transition-colors active:border-primary-300 active:bg-primary-50"
+                  >
+                    {/* Blok jam ala HP */}
+                    <span className="flex w-14 shrink-0 flex-col items-center rounded-xl bg-primary-50 py-1.5">
+                      <span className="text-sm font-extrabold text-primary-800">{mm(s.startMinute)}</span>
+                      <span className="h-3 w-px bg-primary-200" />
+                      <span className="text-[11px] font-bold text-primary-500">{mm(s.endMinute)}</span>
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-extrabold text-sand-900">{s.subject.name}</span>
+                      <span className="mt-0.5 block text-xs font-semibold text-sand-500">
+                        {s.class.name}{s.room ? ` · Ruang ${s.room}` : ''}
                       </span>
+                    </span>
+                    {s.taken ? (
+                      <span className="shrink-0 rounded-full bg-emerald-100 px-2.5 py-1 text-[10px] font-extrabold uppercase text-emerald-700">✓ Terabsen</span>
+                    ) : null}
+                    <span aria-hidden className="shrink-0 font-bold text-sand-300">›</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {otherClasses.length ? (
+              <div className="mt-5">
+                <button
+                  type="button"
+                  onClick={() => setOtherOpen((v) => !v)}
+                  aria-expanded={otherOpen}
+                  className="flex w-full items-center justify-between rounded-2xl border border-dashed border-sand-300 bg-sand-50 px-4 py-3 text-sm font-semibold text-sand-600"
+                >
+                  Kelas lain ({otherClasses.length}) — untuk absen cadangan/admin
+                  <span aria-hidden className={cn('transition-transform', otherOpen && 'rotate-180')}>▾</span>
+                </button>
+                {otherOpen ? (
+                  <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                    {otherClasses.map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => pickClass(c.id)}
+                        className="flex items-center gap-3 rounded-2xl border border-sand-200 bg-white p-3 text-left shadow-card transition-colors active:border-primary-300 active:bg-primary-50"
+                      >
+                        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-sand-200 text-xs font-extrabold text-sand-700">
+                          {c.name.replace(/\D/g, '') || c.name.slice(0, 2)}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate text-sm font-bold text-sand-900">{c.name}</span>
+                        <span aria-hidden className="text-sand-300">›</span>
+                      </button>
                     ))}
                   </div>
+                ) : null}
+              </div>
+            ) : null}
+          </>
+        ) : (
+          <>
+            {/* Chip sesi ala HP — pindah kelas tanpa kembali */}
+            {sessions.length > 1 || !pickedSession ? (
+              <div className="mb-4 flex gap-2 overflow-x-auto pb-1">
+                {sessions.map((s) => {
+                  const active = s.class.id === classId;
+                  return (
+                    <button
+                      key={s.assignmentId}
+                      type="button"
+                      onClick={() => pickClass(s.class.id)}
+                      className={cn(
+                        'flex shrink-0 items-center gap-1.5 rounded-xl border px-3.5 py-2.5 text-xs font-extrabold transition-colors',
+                        active
+                          ? 'border-primary-700 bg-primary-700 text-white shadow-card'
+                          : 'border-sand-200 bg-white text-sand-600 active:bg-sand-100',
+                      )}
+                    >
+                      {active ? <span aria-hidden>✓</span> : null}
+                      {s.class.name} · {mm(s.startMinute)}
+                    </button>
+                  );
+                })}
+                {!pickedSession ? (
+                  <span className="flex shrink-0 items-center rounded-xl border border-primary-700 bg-primary-700 px-3.5 py-2.5 text-xs font-extrabold text-white">
+                    {pickedName} · cadangan
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
+
+            {/* Header kelas terpilih */}
+            <div className="mb-3 flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => { setClassId(''); setRows([]); }}
+                className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-sand-200 bg-white text-sand-600 shadow-card"
+                aria-label="Kembali ke pilihan kelas"
+              >
+                ‹
+              </button>
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-extrabold text-sand-900">
+                  {pickedName}
+                  {pickedSession ? <span className="font-medium text-sand-500"> · {pickedSession.subject.name}</span> : null}
+                </p>
+                <p className="text-xs text-sand-500">
+                  {rows.length} siswa{taken ? ` · sudah diabsen${takenBy ? ` oleh ${takenBy}` : ''} — simpan lagi untuk revisi` : ''}
+                </p>
+              </div>
+              {taken ? (
+                <>
+                  <Badge tone="primary">Terabsen</Badge>
                   <button
                     type="button"
-                    onClick={save}
-                    disabled={busy}
-                    className="shrink-0 rounded-xl bg-primary-700 px-5 py-2.5 text-sm font-extrabold text-white shadow-card transition active:scale-95 disabled:opacity-60"
+                    title="Hapus seluruh absen kelas ini tanggal ini"
+                    onClick={async () => {
+                      if (!(await confirm(`Hapus absen ${pickedName} tanggal ${fmtDate(date)}? Data bisa diisi ulang.`))) return;
+                      setBusy(true);
+                      try {
+                        await clearClassAttendance(classId, date);
+                        pickClass(classId);
+                        setNotice('Absen kelas dikosongkan.');
+                      } catch (e) { setError(e instanceof ApiError ? e.message : 'Gagal menghapus.'); }
+                      finally { setBusy(false); }
+                    }}
+                    className="shrink-0 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-bold text-red-600 active:bg-red-100"
                   >
-                    {busy ? 'Menyimpan…' : 'Simpan Absen'}
+                    Reset
+                  </button>
+                </>
+              ) : null}
+            </div>
+
+            {loading ? (
+              <p className="py-8 text-center text-sm text-sand-500">Memuat daftar siswa…</p>
+            ) : rows.length ? (
+              <>
+                <div className="mb-3 flex items-center gap-2">
+                  <Input
+                    type="search"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Cari nama / NIS…"
+                    className="flex-1"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setRows((rs) => rs.map((s) => ({ ...s, status: 'PRESENT' })))}
+                    className="shrink-0 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs font-bold text-emerald-700"
+                  >
+                    Semua Hadir
                   </button>
                 </div>
-              </div>
-            </>
-          ) : (
-            <p className="py-8 text-center text-sm text-sand-500">Tidak ada siswa di kelas ini.</p>
-          )}
-        </>
-      )}
+
+                {/* Roster ala HP — avatar inisial + tombol H/S/I/A lingkaran besar */}
+                <ul className="space-y-1.5 pb-28">
+                  {filtered.map((s) => (
+                    <li key={s.id} className="rounded-2xl border border-sand-200 bg-white px-3 py-2.5 shadow-card">
+                      <div className="flex items-center gap-3">
+                        <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary-100 text-sm font-extrabold text-primary-700">
+                          {s.name.trim().charAt(0).toUpperCase() || '?'}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-bold uppercase text-sand-900">{s.name}</p>
+                          <p className="text-xs text-sand-500">{s.nis ?? '—'}</p>
+                        </div>
+                        <div className="flex shrink-0 gap-1.5">
+                          {STATUSES.map((st) => (
+                            <button
+                              key={st}
+                              type="button"
+                              title={STATUS_LABEL[st]}
+                              onClick={() => setStatus(s.id, st)}
+                              className={cn(
+                                'flex size-10 items-center justify-center rounded-full border-2 text-sm font-extrabold transition-all',
+                                s.status === st
+                                  ? STATUS_ACTIVE_CLS[st]
+                                  : 'border-sand-200 bg-white text-sand-300 active:bg-sand-100',
+                              )}
+                            >
+                              {STATUS_SHORT[st]}
+                            </button>
+                          ))}
+                          {taken ? (
+                            <button
+                              type="button"
+                              title="Hapus absen siswa ini tanggal ini"
+                              onClick={async () => {
+                                if (!(await confirm(`Hapus absen ${s.name}?`))) return;
+                                try {
+                                  await clearClassAttendance(classId, date, s.id);
+                                  pickClass(classId);
+                                } catch (e) { setError(e instanceof ApiError ? e.message : 'Gagal menghapus.'); }
+                              }}
+                              className="flex size-10 items-center justify-center rounded-full border-2 border-sand-200 bg-white text-xs font-bold text-sand-300 active:bg-red-50 active:text-red-600"
+                            >
+                              ✕
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+                      {s.status !== 'PRESENT' ? (
+                        <Input
+                          value={s.note ?? ''}
+                          onChange={(e) => setRows((rs) => rs.map((x) => (x.id === s.id ? { ...x, note: e.target.value } : x)))}
+                          placeholder={`Catatan ${STATUS_LABEL[s.status]} (opsional)…`}
+                          className="mt-2"
+                        />
+                      ) : null}
+                    </li>
+                  ))}
+                  {filtered.length === 0 ? (
+                    <li className="py-8 text-center text-sm text-sand-500">Tidak ada siswa cocok dengan pencarian.</li>
+                  ) : null}
+                </ul>
+
+                {/* Bar simpan sticky — tombol besar ala HP di atas bottom-nav */}
+                <div className="fixed inset-x-0 bottom-[57px] z-30 border-t border-sand-200 bg-white/95 px-4 py-3 backdrop-blur lg:bottom-0">
+                  <div className="mx-auto flex max-w-2xl items-center gap-3">
+                    <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
+                      {STATUSES.filter((st) => counts[st]).map((st) => (
+                        <span key={st} className={cn('rounded-lg px-2 py-1 text-[11px] font-bold text-white', STATUS_ACTIVE_CLS[st])}>
+                          {STATUS_LABEL[st]} {counts[st]}
+                        </span>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={save}
+                      disabled={busy}
+                      className="shrink-0 rounded-2xl bg-primary-600 px-6 py-3.5 text-sm font-extrabold text-white shadow-lg transition active:scale-95 disabled:opacity-60"
+                    >
+                      {busy ? 'Menyimpan…' : `Simpan Absen ${pickedName}`}
+                    </button>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <p className="py-8 text-center text-sm text-sand-500">Tidak ada siswa di kelas ini.</p>
+            )}
+          </>
+        )}
+      </div>
       {dialog}
     </Shell>
+  );
+}
+
+export default function AbsenKelasPage() {
+  return (
+    <Suspense>
+      <AbsenKelasInner />
+    </Suspense>
   );
 }

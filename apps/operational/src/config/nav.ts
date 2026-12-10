@@ -253,7 +253,7 @@ export const NAV: NavItem[] = [
         key: 'guru-jadwal',
         label: 'Jadwal Mengajar',
         icon: '🗓',
-        href: '/kurikulum/jadwal-kelas',
+        href: '/jadwal-mengajar',
         permission: PERMISSIONS.ACADEMIC_READ,
         enabled: true,
       },
