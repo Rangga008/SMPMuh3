@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Badge, Button, Field, Input, Modal, Select } from '@smpmuh3/ui';
 import { Shell } from '@/components/shell';
-import { PageTitle, Widget } from '@/components/widgets';
 import {
   cancelMyLeave,
   getMyAttendance,
@@ -14,6 +13,7 @@ import {
   type LeaveRequestView,
   type MyAttendance,
 } from '@/lib/api';
+import { cn } from '@smpmuh3/ui';
 
 const fmtTime = (iso?: string | null) =>
   iso
@@ -40,7 +40,18 @@ const minToHHMM = (m: number) =>
 const thisMonth = () =>
   `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
 
-/** Absen pegawai — selfie + geolokasi, kalender bulanan + jadwal shift. */
+/** Warna teks status di sel kalender — mengikuti aplikasi HP. */
+const STATUS_TEXT: Record<string, string> = {
+  HADIR: 'text-emerald-700',
+  TELAT: 'text-amber-700',
+  IZIN: 'text-sky-700',
+  SAKIT: 'text-sky-700',
+  ALPHA: 'text-red-700',
+};
+
+/** Absen pegawai — selfie + geolokasi, kalender bulanan + jadwal shift.
+ *  Layout mengikuti aplikasi HP: kartu status ringkas, tombol besar ramah
+ *  jempol, kalender sebulan dengan penanda per hari. */
 export default function AbsenPage() {
   const [data, setData] = useState<MyAttendance | null>(null);
   const [err, setErr] = useState('');
@@ -181,229 +192,266 @@ export default function AbsenPage() {
 
   return (
     <Shell>
-      <PageTitle
-        title="Absen Saya"
-        subtitle="Selfie + lokasi — absen hanya sah bila Anda berada di radius sekolah"
-      />
-      {err && (
-        <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{err}</div>
-      )}
-      {msg && (
-        <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{msg}</div>
-      )}
-      {!data && !err && <p className="text-sm text-slate-500">Memuat…</p>}
+      <div className="mx-auto w-full max-w-xl px-1 pb-24 sm:px-0">
+        {/* Kepala sederhana ala HP */}
+        <div className="pt-1">
+          <h1 className="text-lg font-extrabold text-sand-900">Absen Saya</h1>
+          <p className="text-xs text-sand-500">Selfie + lokasi — absen hanya sah bila Anda berada di radius sekolah</p>
+        </div>
 
-      {data && (
-        <>
-          <Widget title="Status Hari Ini">
-            <div className="flex flex-wrap items-center gap-6">
-              <div>
-                <p className="text-xs uppercase text-slate-400">Pegawai</p>
-                <p className="font-semibold">{data.employee.name}{data.employee.nip ? ` · ${data.employee.nip}` : ''}</p>
-              </div>
-              <div>
-                <p className="text-xs uppercase text-slate-400">Jadwal hari ini</p>
-                <p className="font-semibold">
-                  {todayShift ? `${todayShift.name} · ${minToHHMM(todayShift.startMinute)}–${minToHHMM(todayShift.endMinute)}` : 'Jam kerja global'}
+        {err ? (
+          <div className="mt-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{err}</div>
+        ) : null}
+        {msg ? (
+          <div className="mt-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{msg}</div>
+        ) : null}
+        {!data && !err && <p className="mt-6 text-center text-sm text-sand-400">Memuat…</p>}
+
+        {data ? (
+          <>
+            {/* ---- STATUS HARI INI — kartu ringkas ala aplikasi HP ---- */}
+            <section className="mt-3 rounded-2xl border border-sand-200 bg-white p-4 shadow-card">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-sand-400">Status Hari Ini</p>
+              <div className="mt-2.5">
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-sand-400">Pegawai</p>
+                <p className="text-sm font-bold text-sand-900">
+                  {data.employee.name}
+                  {data.employee.nip ? <span className="font-medium text-sand-500"> · {data.employee.nip}</span> : null}
                 </p>
               </div>
-              <div>
-                <p className="text-xs uppercase text-slate-400">Masuk</p>
-                <p className="text-lg font-semibold">{fmtTime(data.today?.checkInAt)}</p>
+              <div className="mt-2.5 flex flex-wrap items-end gap-x-6 gap-y-2">
+                <div className="min-w-32">
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-sand-400">Jadwal hari ini</p>
+                  <p className="text-sm font-semibold text-sand-800">
+                    {todayShift ? `${todayShift.name} · ${minToHHMM(todayShift.startMinute)}–${minToHHMM(todayShift.endMinute)}` : 'Jam kerja global'}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-sand-400">Masuk</p>
+                  <p className="text-base font-extrabold text-sand-900">{fmtTime(data.today?.checkInAt)}</p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-sand-400">Pulang</p>
+                  <p className="text-base font-extrabold text-sand-900">{fmtTime(data.today?.checkOutAt)}</p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-sand-400">Status</p>
+                  {data.today ? (
+                    <Badge tone={STATUS_BADGE[data.today.status] ?? 'neutral'}>
+                      {data.today.status}{data.today.lateMinutes > 0 ? ` (+${data.today.lateMinutes} mnt)` : ''}
+                    </Badge>
+                  ) : (
+                    <Badge tone="neutral">BELUM ABSEN</Badge>
+                  )}
+                </div>
               </div>
-              <div>
-                <p className="text-xs uppercase text-slate-400">Pulang</p>
-                <p className="text-lg font-semibold">{fmtTime(data.today?.checkOutAt)}</p>
-              </div>
-              <div>
-                <p className="text-xs uppercase text-slate-400">Status</p>
-                {data.today ? (
-                  <Badge tone={STATUS_BADGE[data.today.status] ?? 'neutral'}>
-                    {data.today.status}{data.today.lateMinutes > 0 ? ` (+${data.today.lateMinutes} mnt)` : ''}
-                  </Badge>
-                ) : (
-                  <Badge tone="neutral">BELUM ABSEN</Badge>
-                )}
-              </div>
-            </div>
-            {!data.geo.configured && (
-              <p className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-700">
-                Lokasi sekolah belum diatur — hubungi bidang Kurikulum untuk mengisi pengaturan lokasi absen.
-              </p>
-            )}
-            <div className="mt-4 flex flex-wrap gap-3">
-              <Button onClick={() => startCam(0)} disabled={busy || !data.geo.configured || alreadyIn}>
-                {alreadyIn ? 'Sudah Absen Masuk' : 'Absen Masuk (Selfie)'}
-              </Button>
-              <Button
-                variant="secondary"
-                onClick={() => startCam(1)}
-                disabled={busy || !data.geo.configured || !alreadyIn || alreadyOut}
-              >
-                {alreadyOut ? 'Sudah Absen Pulang' : 'Absen Pulang (Selfie)'}
-              </Button>
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  // Sudah absen masuk → praktis untuk "pulang awal"; belum → izin penuh.
-                  setLeaveKind(alreadyIn ? 'PARTIAL' : 'FULL');
-                  setLeaveOpen(true);
-                }}
-                disabled={busy}
-              >
-                Ajukan Izin
-              </Button>
-            </div>
-            {!alreadyIn && data.geo.configured && (
-              <p className="mt-2 text-xs text-slate-400">Absen pulang aktif setelah Anda absen masuk.</p>
-            )}
-          </Widget>
 
-          <Widget
-            title="Kalender Absensi"
-            action={
-              <div className="w-36">
-                <Field label="Bulan">
-                  <input
-                    type="month"
-                    value={month}
-                    onChange={(e) => setMonth(e.target.value)}
-                    className="h-9 w-full rounded-xl border border-sand-300 bg-white px-3 text-sm font-medium text-sand-800"
-                    aria-label="Bulan absensi"
-                  />
-                </Field>
+              {!data.geo.configured ? (
+                <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700">
+                  Lokasi sekolah belum diatur — hubungi bidang Kurikulum untuk mengisi pengaturan lokasi absen.
+                </p>
+              ) : null}
+
+              {/* Tombol besar ramah jempol — aksi utama di atas, selalu terlihat */}
+              <div className="mt-3.5 flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => startCam(0)}
+                  disabled={busy || !data.geo.configured || alreadyIn}
+                  className={cn(
+                    'flex-1 rounded-xl px-2 py-2.5 text-xs font-extrabold transition sm:text-sm',
+                    alreadyIn
+                      ? 'bg-sand-100 text-sand-400'
+                      : 'bg-primary-700 text-white shadow-sm hover:bg-primary-800 active:scale-[0.98] disabled:bg-sand-100 disabled:text-sand-400',
+                  )}
+                >
+                  {alreadyIn ? '✓ Sudah Masuk' : '📸 Absen Masuk'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => startCam(1)}
+                  disabled={busy || !data.geo.configured || !alreadyIn || alreadyOut}
+                  className={cn(
+                    'flex-1 rounded-xl px-2 py-2.5 text-xs font-extrabold transition sm:text-sm',
+                    alreadyOut
+                      ? 'bg-sand-100 text-sand-400'
+                      : 'bg-primary-50 text-primary-700 ring-1 ring-inset ring-primary-200 hover:bg-primary-100 active:scale-[0.98] disabled:bg-sand-100 disabled:text-sand-400 disabled:ring-sand-200',
+                  )}
+                >
+                  {alreadyOut ? '✓ Sudah Pulang' : '📸 Absen Pulang'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    // Sudah absen masuk → praktis untuk "pulang awal"; belum → izin penuh.
+                    setLeaveKind(alreadyIn ? 'PARTIAL' : 'FULL');
+                    setLeaveOpen(true);
+                  }}
+                  disabled={busy}
+                  className="flex-1 rounded-xl bg-primary-50 px-2 py-2.5 text-xs font-extrabold text-primary-700 ring-1 ring-inset ring-primary-200 transition hover:bg-primary-100 active:scale-[0.98] sm:text-sm"
+                >
+                  Ajukan Izin
+                </button>
               </div>
-            }
-          >
-            <div className="mb-3 flex flex-wrap items-center gap-4 text-xs text-sand-600">
-              <span><b className="text-sand-900">{hadirCount}</b> hari hadir</span>
-              <span><b className="text-amber-700">{lateTotal}</b> menit telat (akumulasi)</span>
-              {(data.shifts ?? []).length > 0 && (
-                <span className="text-sand-400">
+              {!alreadyIn && data.geo.configured ? (
+                <p className="mt-2 text-[11px] text-sand-400">Absen pulang aktif setelah Anda absen masuk.</p>
+              ) : null}
+            </section>
+
+            {/* ---- KALENDER ABSENSI — grid sebulan ala aplikasi HP ---- */}
+            <section className="mt-3 rounded-2xl border border-sand-200 bg-white p-4 shadow-card">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-sand-400">Kalender Absensi</p>
+                <input
+                  type="month"
+                  value={month}
+                  onChange={(e) => setMonth(e.target.value)}
+                  className="rounded-lg border border-sand-200 bg-white px-2 py-1 text-xs font-semibold text-sand-700"
+                  aria-label="Bulan absensi"
+                />
+              </div>
+
+              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-sand-600">
+                <span><b className="text-emerald-700">{hadirCount}</b> hari hadir</span>
+                <span aria-hidden className="text-sand-300">·</span>
+                <span><b className="text-amber-700">{lateTotal}</b> menit telat (akumulasi)</span>
+              </div>
+              {(data.shifts ?? []).length > 0 ? (
+                <p className="mt-1 text-[10px] leading-relaxed text-sand-400">
                   Shift: {(data.shifts ?? []).map((s) => `${s.shift.name} (${s.dayOfWeek === -1 ? 'tiap hari' : DOW_FULL[s.dayOfWeek]})`).join(' · ')}
-                </span>
-              )}
-            </div>
-            <div className="grid grid-cols-7 gap-1.5 text-center text-xs">
-              {DOW.map((d) => (
-                <p key={d} className="pb-1 font-bold uppercase tracking-wider text-sand-400">{d}</p>
-              ))}
-              {cells.map((d, i) => {
-                if (d === null) return <span key={`e${i}`} />;
-                const iso = `${month}-${String(d).padStart(2, '0')}`;
-                const rec = byDate.get(iso);
-                const dow = new Date(Date.UTC(y!, mo! - 1, d)).getUTCDay();
-                const shift = shiftFor(dow);
-                const isToday = iso === todayIso;
-                return (
-                  <div
-                    key={iso}
-                    title={rec?.note ?? (shift ? `${shift.name} ${minToHHMM(shift.startMinute)}–${minToHHMM(shift.endMinute)}` : undefined)}
-                    className={`min-h-20 rounded-xl border px-1.5 py-1 text-left ${
-                      isToday ? 'border-primary-400 bg-primary-50' : 'border-sand-200 bg-white'
-                    } ${rec?.status === 'ALPHA' ? 'border-red-200 bg-red-50' : ''}`}
-                  >
-                    <p className={`text-[11px] font-bold ${isToday ? 'text-primary-700' : 'text-sand-500'}`}>{d}</p>
-                    {shift && !rec && dow !== 0 && (
-                      <p className="mt-0.5 text-[9px] leading-tight text-sand-400">
-                        {minToHHMM(shift.startMinute)}–{minToHHMM(shift.endMinute)}
-                      </p>
-                    )}
-                    {rec ? (
-                      <div className="mt-0.5 space-y-0.5">
-                        <Badge tone={STATUS_BADGE[rec.status] ?? 'neutral'} className="px-1 py-0 text-[9px]">
-                          {rec.status}
-                        </Badge>
-                        <p className="text-[10px] leading-tight text-sand-700">
-                          {fmtTime(rec.checkInAt)}–{fmtTime(rec.checkOutAt)}
-                        </p>
-                        {rec.lateMinutes ? (
-                          <p className="text-[9px] font-semibold text-amber-700">+{rec.lateMinutes} mnt</p>
-                        ) : null}
-                      </div>
-                    ) : null}
-                  </div>
-                );
-              })}
-            </div>
-            {(data.shifts ?? []).length === 0 && (
-              <p className="mt-3 text-xs text-sand-400">
-                Anda memakai jam kerja global — kurikulum bisa memasang shift khusus di Jadwal Kerja → Penugasan Shift.
-              </p>
-            )}
-          </Widget>
+                </p>
+              ) : null}
 
-          {leaves.length > 0 && (
-            <Widget title="Pengajuan Izin Saya" subtitle="Status persetujuan piket/kurikulum">
-              <ul className="divide-y divide-sand-100">
-                {leaves.map((l) => (
-                  <li key={l.id} className="flex items-center gap-3 py-2.5">
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-semibold text-sand-800">
-                        {LEAVE_CAT[l.category]}
-                        {l.partialFromMin != null
-                          ? ` · pulang awal ${minToHHMM(l.partialFromMin)}`
-                          : l.dateFrom === l.dateTo
-                            ? ` · ${fmtDate(l.dateFrom)}`
-                            : ` · ${fmtDate(l.dateFrom)}–${fmtDate(l.dateTo)}`}
-                      </p>
-                      <p className="truncate text-xs text-sand-500">
-                        {l.note ?? '—'}
-                        {l.status === 'APPROVED' && l.reviewedBy ? ` · oleh ${l.reviewedBy.name}` : ''}
-                        {l.status === 'REJECTED' && l.reviewNote ? ` · ${l.reviewNote}` : ''}
-                      </p>
-                    </div>
-                    <Badge tone={LEAVE_BADGE[l.status]}>{LEAVE_LABEL[l.status]}</Badge>
-                    {l.status === 'PENDING' && (
-                      <button
-                        type="button"
-                        className="text-xs font-semibold text-red-600 hover:underline"
-                        onClick={() => {
-                          cancelMyLeave(l.id)
-                            .then(() => { setMsg('Pengajuan dibatalkan.'); load(); })
-                            .catch((er) => setErr(er instanceof Error ? er.message : 'Gagal membatalkan.'));
-                        }}
-                      >
-                        Batalkan
-                      </button>
-                    )}
-                  </li>
+              <div className="mt-2.5 grid grid-cols-7 gap-1 text-center">
+                {DOW.map((d) => (
+                  <p key={d} className="pb-0.5 text-[10px] font-bold uppercase tracking-wider text-sand-400">{d}</p>
                 ))}
-              </ul>
-            </Widget>
-          )}
+                {cells.map((d, i) => {
+                  if (d === null) return <span key={`e${i}`} />;
+                  const iso = `${month}-${String(d).padStart(2, '0')}`;
+                  const rec = byDate.get(iso);
+                  const dow = new Date(Date.UTC(y!, mo! - 1, d)).getUTCDay();
+                  const shift = shiftFor(dow);
+                  const isToday = iso === todayIso;
+                  return (
+                    <div
+                      key={iso}
+                      title={rec?.note ?? (shift ? `${shift.name} ${minToHHMM(shift.startMinute)}–${minToHHMM(shift.endMinute)}` : undefined)}
+                      className={cn(
+                        'min-h-14 rounded-lg border px-0.5 py-1 text-left',
+                        isToday ? 'border-primary-500 bg-primary-50 ring-1 ring-primary-300' : 'border-sand-200 bg-white',
+                        rec?.status === 'ALPHA' ? 'border-red-200 bg-red-50' : '',
+                      )}
+                    >
+                      <p className={cn('text-[10px] font-bold', isToday ? 'text-primary-700' : dow === 0 ? 'text-red-400' : 'text-sand-500')}>{d}</p>
+                      {rec ? (
+                        <div className="mt-0.5 space-y-px">
+                          <p className={cn('text-[8px] font-extrabold leading-tight', STATUS_TEXT[rec.status] ?? 'text-sand-600')}>
+                            {rec.status}
+                          </p>
+                          <p className="text-[8px] leading-tight text-sand-600">
+                            {fmtTime(rec.checkInAt)}–{fmtTime(rec.checkOutAt)}
+                          </p>
+                          {rec.lateMinutes ? (
+                            <p className="text-[8px] font-bold leading-tight text-amber-700">+{rec.lateMinutes} mnt</p>
+                          ) : null}
+                        </div>
+                      ) : shift && dow !== 0 ? (
+                        <p className="mt-0.5 text-[8px] leading-tight text-sand-400">
+                          {minToHHMM(shift.startMinute)}–{minToHHMM(shift.endMinute)}
+                        </p>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+              {(data.shifts ?? []).length === 0 ? (
+                <p className="mt-2.5 text-[11px] text-sand-400">
+                  Anda memakai jam kerja global — kurikulum bisa memasang shift khusus di Jadwal Kerja → Penugasan Shift.
+                </p>
+              ) : null}
+            </section>
 
-          <Widget title="Riwayat Absen" subtitle={`${(data.rows ?? []).length} catatan bulan ini`}>
-            {(data.rows ?? []).length === 0 ? (
-              <p className="text-sm text-sand-500">Belum ada catatan bulan ini.</p>
-            ) : (
-              <ul className="divide-y divide-sand-100">
-                {[...(data.rows ?? [])]
-                  .sort((a, b) => String(b.date).localeCompare(String(a.date)))
-                  .slice(0, 10)
-                  .map((r) => {
-                    const d = new Date(`${String(r.date).slice(0, 10)}T00:00:00`);
-                    return (
-                      <li key={String(r.date)} className="flex items-center gap-3 py-2.5">
-                        <span className="flex w-11 shrink-0 flex-col items-center rounded-xl bg-sand-50 py-1">
-                          <span className="text-base font-extrabold leading-tight text-sand-800">{d.getDate()}</span>
-                          <span className="text-[9px] font-bold uppercase text-sand-400">{DOW[d.getDay()]}</span>
-                        </span>
-                        <span className="min-w-0 flex-1 text-sm font-medium text-sand-800">
-                          {fmtTime(r.checkInAt)} — {fmtTime(r.checkOutAt)}
-                          {r.lateMinutes ? <span className="ml-1 text-xs font-semibold text-amber-700">telat {r.lateMinutes} mnt</span> : null}
-                          {r.note ? <span className="block truncate text-xs font-normal text-sand-500">{r.note}</span> : null}
-                        </span>
-                        <Badge tone={STATUS_BADGE[r.status] ?? 'neutral'}>{r.status}</Badge>
-                      </li>
-                    );
-                  })}
-              </ul>
-            )}
-          </Widget>
-        </>
-      )}
+            {/* ---- PENGAJUAN IZIN ---- */}
+            {leaves.length > 0 ? (
+              <section className="mt-3 rounded-2xl border border-sand-200 bg-white p-4 shadow-card">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-sand-400">Pengajuan Izin Saya</p>
+                <ul className="mt-1 divide-y divide-sand-100">
+                  {leaves.map((l) => (
+                    <li key={l.id} className="flex items-center gap-3 py-2.5">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-semibold text-sand-800">
+                          {LEAVE_CAT[l.category]}
+                          {l.partialFromMin != null
+                            ? ` · pulang awal ${minToHHMM(l.partialFromMin)}`
+                            : l.dateFrom === l.dateTo
+                              ? ` · ${fmtDate(l.dateFrom)}`
+                              : ` · ${fmtDate(l.dateFrom)}–${fmtDate(l.dateTo)}`}
+                        </p>
+                        <p className="truncate text-xs text-sand-500">
+                          {l.note ?? '—'}
+                          {l.status === 'APPROVED' && l.reviewedBy ? ` · oleh ${l.reviewedBy.name}` : ''}
+                          {l.status === 'REJECTED' && l.reviewNote ? ` · ${l.reviewNote}` : ''}
+                        </p>
+                      </div>
+                      <Badge tone={LEAVE_BADGE[l.status]}>{LEAVE_LABEL[l.status]}</Badge>
+                      {l.status === 'PENDING' ? (
+                        <button
+                          type="button"
+                          className="text-xs font-semibold text-red-600 hover:underline"
+                          onClick={() => {
+                            cancelMyLeave(l.id)
+                              .then(() => { setMsg('Pengajuan dibatalkan.'); load(); })
+                              .catch((er) => setErr(er instanceof Error ? er.message : 'Gagal membatalkan.'));
+                          }}
+                        >
+                          Batalkan
+                        </button>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
 
+            {/* ---- RIWAYAT ---- */}
+            <section className="mt-3 rounded-2xl border border-sand-200 bg-white p-4 shadow-card">
+              <div className="flex items-baseline justify-between">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-sand-400">Riwayat Absen</p>
+                <p className="text-[10px] text-sand-400">{(data.rows ?? []).length} catatan bulan ini</p>
+              </div>
+              {(data.rows ?? []).length === 0 ? (
+                <p className="mt-2 text-sm text-sand-500">Belum ada catatan bulan ini.</p>
+              ) : (
+                <ul className="mt-1 divide-y divide-sand-100">
+                  {[...(data.rows ?? [])]
+                    .sort((a, b) => String(b.date).localeCompare(String(a.date)))
+                    .slice(0, 10)
+                    .map((r) => {
+                      const d = new Date(`${String(r.date).slice(0, 10)}T00:00:00`);
+                      return (
+                        <li key={String(r.date)} className="flex items-center gap-3 py-2.5">
+                          <span className="flex w-11 shrink-0 flex-col items-center rounded-xl bg-sand-50 py-1">
+                            <span className="text-base font-extrabold leading-tight text-sand-800">{d.getDate()}</span>
+                            <span className="text-[9px] font-bold uppercase text-sand-400">{DOW[d.getDay()]}</span>
+                          </span>
+                          <span className="min-w-0 flex-1 text-sm font-medium text-sand-800">
+                            {fmtTime(r.checkInAt)} — {fmtTime(r.checkOutAt)}
+                            {r.lateMinutes ? <span className="ml-1 text-xs font-semibold text-amber-700">telat {r.lateMinutes} mnt</span> : null}
+                            {r.note ? <span className="block truncate text-xs font-normal text-sand-500">{r.note}</span> : null}
+                          </span>
+                          <Badge tone={STATUS_BADGE[r.status] ?? 'neutral'}>{r.status}</Badge>
+                        </li>
+                      );
+                    })}
+                </ul>
+              )}
+            </section>
+          </>
+        ) : null}
+      </div>
+
+      {/* ---- Modal pengajuan izin ---- */}
       <Modal open={leaveOpen} onClose={() => setLeaveOpen(false)} title="Ajukan Izin">
         <form
           className="grid gap-3"
@@ -470,6 +518,7 @@ export default function AbsenPage() {
         </form>
       </Modal>
 
+      {/* ---- Modal kamera selfie — sheet bawah di HP, dialog di desktop ---- */}
       {(camOn || shot) && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 sm:items-center sm:p-4">
           <div className="w-full max-w-md rounded-t-3xl bg-white p-4 shadow-xl sm:rounded-3xl">

@@ -12,6 +12,7 @@ import { Shell } from '@/components/shell';
 import { PageTitle, StatCard, Widget } from '@/components/widgets';
 import { PERMISSIONS } from '@smpmuh3/types';
 import {
+  getMyAttendance,
   getFinanceSummary,
   listAcademicYears,
   listAssignments,
@@ -57,6 +58,7 @@ export default function DashboardPage() {
   const [tu, setTu] = useState<{ masuk: number; keluar: number; mutasi: number; arsip: number } | null>(null);
   const [akd, setAkd] = useState<{ rombel: number; mapel: number } | null>(null);
   const [emp, setEmp] = useState<{ id: string; name: string } | null>(null);
+  const [myAtt, setMyAtt] = useState<{ checkInAt?: string | null; checkOutAt?: string | null; status: string; lateMinutes: number } | null | undefined>(undefined);
   const [myDay, setMyDay] = useState<ScheduleView[]>([]);
   const [uniformToday, setUniformToday] = useState<string | null>(null);
   const [pendingCols, setPendingCols] = useState(0);
@@ -117,6 +119,7 @@ export default function DashboardPage() {
     myEmployee().then(async (e) => {
       if (!e) return;
       setEmp({ id: e.id, name: e.name });
+      getMyAttendance().then((a) => setMyAtt(a.today ?? null)).catch(() => setMyAtt(null));
       const today = new Date().getDay() || 7; // 1=Sen…7=Min; jadwal pakai 1..6
       const [asg, sch, uni] = await Promise.all([
         listAssignments().catch(() => []),
@@ -179,7 +182,15 @@ export default function DashboardPage() {
             <span aria-hidden className="text-2xl">📸</span>
             <span>
               <span className="block text-sm font-extrabold">Absen Saya</span>
-              <span className="block text-xs text-primary-200">Selfie + lokasi</span>
+              <span className="block text-xs text-primary-200">
+                {myAtt === undefined
+                  ? 'Selfie + lokasi'
+                  : myAtt === null || !myAtt.checkInAt
+                    ? 'Belum absen hari ini'
+                    : myAtt.checkOutAt
+                      ? `✓ Lengkap ${new Date(myAtt.checkInAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' })}–${new Date(myAtt.checkOutAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' })}`
+                      : `Masuk ${new Date(myAtt.checkInAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Jakarta' })} — belum pulang`}
+              </span>
             </span>
           </Link>
           {can(PERMISSIONS.ATTENDANCE_READ) ? (
