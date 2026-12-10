@@ -250,7 +250,7 @@ const FINANCE_CATEGORIES: {
 }[] = [
   { key: 'spmb_pendaftaran', name: 'Uang Pendaftaran SPMB', type: 'INCOME' },
   { key: 'spmb_dsp', name: 'DSP (Dana Sumbangan Pendidikan)', type: 'INCOME' },
-  { key: 'spmb_spp', name: 'SPP Bulanan', type: 'INCOME' },
+  { key: 'spmb_spp', name: 'SPP', type: 'INCOME' },
   { key: 'spmb_seragam', name: 'Seragam', type: 'INCOME' },
   { key: 'spmb_angsuran', name: 'Angsuran SPMB', type: 'INCOME' },
   { key: 'spmb_lainnya', name: 'Pemasukan SPMB Lainnya', type: 'INCOME' },
@@ -530,7 +530,7 @@ async function seedSpmb() {
       label: 'DSP (Dana Sumbangan Pendidikan)',
       amount: 2_800_000,
     },
-    { key: 'spp', label: 'SPP Bulanan', amount: 250_000 },
+    { key: 'spp', label: 'SPP', amount: 250_000 },
     { key: 'seragam', label: 'Seragam', amount: 1_700_000 },
     {
       key: 'dsp_dp',
@@ -538,10 +538,12 @@ async function seedSpmb() {
       amount: 1_400_000,
     },
   ];
+  // Hanya isi yang belum ada — label/nominal biaya SPMB bisa dikustomisasi
+  // lewat Pengaturan SPMB, jangan ditimpa ulang setiap seed.
   for (const fee of fees) {
     await prisma.spmbFee.upsert({
       where: { key: fee.key },
-      update: { label: fee.label },
+      update: {},
       create: fee,
     });
   }

@@ -390,6 +390,45 @@ export class PaymentAllocationInput {
   amount!: number;
 }
 
+/**
+ * Pembayaran cepat per siswa + jenis tagihan (mis. SPP harian) — bendahara
+ * cukup pilih siswa, jenis, nominal; sistem mengalokasikan ke tagihan
+ * terbuka tertua secara otomatis (cascade).
+ */
+export class QuickBillingPaymentDto {
+  @IsUUID()
+  studentId!: string;
+
+  @IsIn(['spp', 'dsp', 'seragam', 'kat', 'daftar_ulang', 'pendaftaran', 'tabungan', 'other'])
+  kind!: string;
+
+  @IsInt()
+  @Min(1)
+  amount!: number;
+
+  @emptyToUndefined()
+  @IsOptional()
+  @IsUUID()
+  cashAccountId?: string;
+
+  @emptyToUndefined()
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  method?: string;
+
+  @emptyToUndefined()
+  @IsOptional()
+  @IsDateString()
+  paidAt?: string;
+
+  @emptyToUndefined()
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  note?: string;
+}
+
 export class RecordBillingPaymentDto {
   @IsUUID()
   invoiceId!: string; // invoice utama (untuk tautan balik + nomor)

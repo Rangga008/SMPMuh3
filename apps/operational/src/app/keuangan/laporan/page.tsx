@@ -47,9 +47,10 @@ const SRC_LABEL: Record<string, string> = {
   payroll: 'Payroll', savings: 'Tabungan', loan: 'Pinjaman', bank: 'Bank',
 };
 
-type TabId = 'bulanan' | 'sheet' | 'kategori' | 'sumber' | 'kas' | 'siswa' | 'kelas' | 'jenjang' | 'piutang' | 'tabloan' | 'rab';
+type TabId = 'bulanan' | 'harian' | 'sheet' | 'kategori' | 'sumber' | 'kas' | 'siswa' | 'kelas' | 'jenjang' | 'piutang' | 'tabloan' | 'rab';
 const TABS: { id: TabId; label: string }[] = [
   { id: 'bulanan', label: 'Rekap per Bulan' },
+  { id: 'harian', label: 'Rekap Harian' },
   { id: 'sheet', label: 'Sheet per Bulan' },
   { id: 'kategori', label: 'Per Kategori' },
   { id: 'sumber', label: 'Per Sumber' },
@@ -98,6 +99,8 @@ export default function LaporanPage() {
   // Sheet per bulan — semua transaksi rentang ini, dikelompokkan per bulan.
   const [txAll, setTxAll] = useState<FinanceTransaction[] | null>(null);
   const [bulanSel, setBulanSel] = useState('');
+  // Rekap harian — filter jenis transaksi (semua/pemasukan/pengeluaran).
+  const [harianType, setHarianType] = useState<'' | 'INCOME' | 'EXPENSE'>('');
   // Siswa per bulan — filter jenjang/kelas.
   const [siswaJenjang, setSiswaJenjang] = useState('');
   const [siswaKelas, setSiswaKelas] = useState('');
@@ -178,9 +181,9 @@ export default function LaporanPage() {
       .catch(() => setKatRows([]));
   }, [katId, yearId, tab, from, to]);
 
-  // Semua transaksi rentang — untuk sheet per bulan.
+  // Semua transaksi rentang — untuk sheet per bulan & rekap harian.
   useEffect(() => {
-    if (tab !== 'sheet' || !yearId) {
+    if ((tab !== 'sheet' && tab !== 'harian') || !yearId) {
       setTxAll(null);
       return;
     }
@@ -282,6 +285,40 @@ export default function LaporanPage() {
   }, [txAll, bulanAktif]);
   // Saldo akhir bulan = saldo berjalan bulan itu dari rekap bulanan.
   const saldoBulan = monthlyRows.find((m) => m.month === bulanAktif)?.run ?? 0;
+
+  // === Rekap harian — transaksi dikelompokkan per tanggal, rinci per kategori ===
+  const harianDays = useMemo(() => {
+    const txs = (txAll ?? []).filter((t) => !harianType || t.type === harianType);
+    const days = new Map<string, {
+      masuk: number; keluar: number;
+      cats: Map<string, { name: string; type: 'INCOME' | 'EXPENSE'; masuk: number; keluar: number; count: number }>;
+    }>();
+    for (const t of txs) {
+      const d = t.occurredAt.slice(0, 10);
+      const day = days.get(d) ?? { masuk: 0, keluar: 0, cats: new Map() };
+      const key = t.category?.id ?? 'tanpa-kategori';
+      const cat = day.cats.get(key) ?? {
+        name: t.category?.name ?? 'Tanpa kategori', type: t.type, masuk: 0, keluar: 0, count: 0,
+      };
+      if (t.type === 'INCOME') { day.masuk += t.amount; cat.masuk += t.amount; }
+      else { day.keluar += t.amount; cat.keluar += t.amount; }
+      cat.count += 1;
+      day.cats.set(key, cat);
+      days.set(d, day);
+    }
+    return [...days.entries()]
+      .sort((a, b) => b[0].localeCompare(a[0]))
+      .map(([date, v]) => ({
+        date,
+        masuk: v.masuk,
+        keluar: v.keluar,
+        cats: [...v.cats.values()].sort((a, b) => (b.masuk + b.keluar) - (a.masuk + a.keluar)),
+      }));
+  }, [txAll, harianType]);
+  const harianTot = useMemo(() => ({
+    masuk: harianDays.reduce((s, d) => s + d.masuk, 0),
+    keluar: harianDays.reduce((s, d) => s + d.keluar, 0),
+  }), [harianDays]);
 
   // === Pemasukan siswa per bulan — matriks entitas × bulan ===
   const siswaData = useMemo(() => {
@@ -391,6 +428,20 @@ export default function LaporanPage() {
           i.student?.name ?? '', i.class?.name ?? '', i.student?.parent?.phone ?? '',
           i.title, i.dueAt ? i.dueAt.slice(0, 10) : '', i.remaining,
         ]));
+    } else if (tab === 'harian') {
+      const rows: (string | number)[][] = [];
+      for (const d of harianDays) {
+        rows.push([`=== ${new Date(`${d.date}T00:00:00`).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} ===`, '', '', '']);
+        rows.push(['Kategori', 'Jenis', 'Masuk', 'Keluar']);
+        for (const c of d.cats) {
+          rows.push([c.name, c.type === 'INCOME' ? 'Pemasukan' : 'Pengeluaran', c.masuk || '', c.keluar || '']);
+        }
+        rows.push(['Total hari ini', '', d.masuk, d.keluar]);
+        rows.push(['', '', '', '']);
+      }
+      rows.push(['TOTAL RENTANG', '', harianTot.masuk, harianTot.keluar]);
+      rows.push(['Selisih', '', '', harianTot.masuk - harianTot.keluar]);
+      downloadCsv(base, ['', '', '', ''], rows);
     } else if (tab === 'sheet') {
       // Satu file, semua bulan jadi seksi terpisah — mirip "beda sheet per bulan".
       const rows: (string | number)[][] = [];
@@ -566,6 +617,95 @@ export default function LaporanPage() {
                       )}
                     </tbody>
                   </table></div>
+                )}
+
+                {tab === 'harian' && (
+                  <>
+                    {/* Chip jenis — semua / pemasukan / pengeluaran */}
+                    <div className="mb-4 flex flex-wrap gap-1.5">
+                      {([['', 'Semua'], ['INCOME', 'Pemasukan'], ['EXPENSE', 'Pengeluaran']] as const).map(([v, l]) => (
+                        <button
+                          key={v}
+                          onClick={() => setHarianType(v)}
+                          className={`rounded-lg border px-3 py-1 text-xs font-medium transition ${
+                            harianType === v ? 'border-cyan-700 bg-cyan-700 text-white' : 'border-current/20 hover:border-current/40'
+                          }`}
+                        >
+                          {l}
+                        </button>
+                      ))}
+                    </div>
+
+                    {harianDays.length === 0 && (
+                      <p className="py-4 text-center text-sm opacity-55">Belum ada transaksi pada rentang ini — atur tanggal di atas bila perlu.</p>
+                    )}
+
+                    {harianDays.length > 0 && (
+                      <>
+                        <div className="mb-4 grid gap-3 sm:grid-cols-3">
+                          <div className="rounded-lg border border-current/10 px-4 py-3">
+                            <p className="text-xs uppercase opacity-55">Pemasukan rentang ini</p>
+                            <p className="text-lg font-bold text-green-600">{rupiah(harianTot.masuk)}</p>
+                          </div>
+                          <div className="rounded-lg border border-current/10 px-4 py-3">
+                            <p className="text-xs uppercase opacity-55">Pengeluaran rentang ini</p>
+                            <p className="text-lg font-bold text-red-600">{rupiah(harianTot.keluar)}</p>
+                          </div>
+                          <div className="rounded-lg border border-current/10 px-4 py-3">
+                            <p className="text-xs uppercase opacity-55">Selisih</p>
+                            <p className={`text-lg font-bold ${harianTot.masuk - harianTot.keluar < 0 ? 'text-red-600' : ''}`}>
+                              {rupiah(harianTot.masuk - harianTot.keluar)}
+                            </p>
+                          </div>
+                        </div>
+
+                        {harianDays.map((d) => (
+                          <div key={d.date} className="mb-5">
+                            <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-2 border-b-2 border-current/20 pb-1">
+                              <p className="text-sm font-bold">
+                                {new Date(`${d.date}T00:00:00`).toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+                              </p>
+                              <p className="text-xs font-semibold">
+                                <span className="text-green-600">+{rupiah(d.masuk)}</span>
+                                <span className="mx-1.5 opacity-40">·</span>
+                                <span className="text-red-600">−{rupiah(d.keluar)}</span>
+                              </p>
+                            </div>
+                            <div className="overflow-x-auto"><table className="w-full text-sm">
+                              <thead>
+                                <tr>
+                                  <th className={th}>Kategori</th><th className={th}>Jenis</th>
+                                  <th className={thr}>Transaksi</th><th className={thr}>Masuk</th><th className={thr}>Keluar</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {d.cats.map((c) => (
+                                  <tr key={c.name + c.type} className="border-t border-current/10">
+                                    <td className={td}>{c.name}</td>
+                                    <td className={`${td} text-xs opacity-60`}>{c.type === 'INCOME' ? 'Pemasukan' : 'Pengeluaran'}</td>
+                                    <td className={`${tdr} text-xs opacity-60`}>{c.count}×</td>
+                                    <td className={`${tdr} text-green-600`}>{c.masuk ? rupiah(c.masuk) : ''}</td>
+                                    <td className={`${tdr} text-red-600`}>{c.keluar ? rupiah(c.keluar) : ''}</td>
+                                  </tr>
+                                ))}
+                                <tr className="border-t border-current/20 font-bold">
+                                  <td className="py-1.5 text-xs uppercase opacity-60" colSpan={3}>Total hari ini</td>
+                                  <td className={`${tdr} text-green-600`}>{rupiah(d.masuk)}</td>
+                                  <td className={`${tdr} text-red-600`}>{rupiah(d.keluar)}</td>
+                                </tr>
+                              </tbody>
+                            </table></div>
+                          </div>
+                        ))}
+
+                        <div className="border-t-2 border-current/25 pt-3 text-sm font-bold">
+                          Total rentang: <span className="text-green-600">+{rupiah(harianTot.masuk)}</span>
+                          {' / '}<span className="text-red-600">−{rupiah(harianTot.keluar)}</span>
+                          {' · '}Selisih {rupiah(harianTot.masuk - harianTot.keluar)}
+                        </div>
+                      </>
+                    )}
+                  </>
                 )}
 
                 {tab === 'sheet' && (

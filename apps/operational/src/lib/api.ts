@@ -1626,6 +1626,16 @@ export const listBillingBatches = (academicYearId?: string) =>
   req<BillingBatchView[]>(`/admin/finance/billing/batches${academicYearId ? `?academicYearId=${academicYearId}` : ''}`);
 export const voidBillingBatch = (id: string) =>
   req<{ cancelled: number; kept: number }>(`/admin/finance/billing/batches/${id}`, { method: 'DELETE' });
+/** Pembayaran cepat per siswa+jenis (SPP harian) — alokasi otomatis ke tagihan tertua. */
+export const quickBillingPayment = (dto: {
+  studentId: string;
+  kind: string;
+  amount: number;
+  cashAccountId?: string;
+  method?: string;
+  paidAt?: string;
+  note?: string;
+}) => req<PaymentReceipt>('/admin/finance/billing/quick-payment', { method: 'POST', body: JSON.stringify(dto) });
 export const recordBillingPayment = (dto: Record<string, unknown>) =>
   req<PaymentReceipt>('/admin/finance/billing/payments', { method: 'POST', json: dto });
 export const getBillingReceipt = (id: string) =>

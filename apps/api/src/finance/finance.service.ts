@@ -20,6 +20,7 @@ import type {
   CreateInvoiceDto,
   CreateSavingsDto,
   GenerateBillingDto,
+  QuickBillingPaymentDto,
   RecordBillingPaymentDto,
   UpdateCashAccountDto,
   UpdateExpenseDto,
@@ -1382,6 +1383,107 @@ export class FinanceService {
    * Terima pembayaran siswa — satu pembayaran bisa dibagi ke beberapa
    * komponen/invoice (alokasi), parsial diperbolehkan.
    */
+  /**
+   * Pembayaran cepat per siswa + jenis tagihan — untuk SPP harian dkk.
+   * Mencari tagihan terbuka siswa yang cocok jenisnya, lalu mengalokasikan
+   * nominal ke tagihan tertua lebih dulu (cascade) lewat alur recordBillingPayment
+   * biasa — jadi kas, transaksi kategori, status tagihan & kwitansi semuanya sinkron.
+   */
+  async quickBillingPayment(dto: QuickBillingPaymentDto, actorId: string) {
+    const student = await this.prisma.student.findUnique({
+      where: { id: dto.studentId },
+      select: { id: true, name: true, deletedAt: true },
+    });
+    if (!student || student.deletedAt) {
+      throw new NotFoundException('Siswa tidak ditemukan');
+    }
+    const kind = dto.kind;
+    const invoices = await this.prisma.invoice.findMany({
+      where: {
+        studentId: dto.studentId,
+        status: { in: ['OPEN', 'PARTIAL'] },
+        OR: [{ kind }, { items: { some: { kind } } }],
+      },
+      include: { items: { orderBy: { sortOrder: 'asc' } } },
+      orderBy: [{ dueAt: 'asc' }, { issuedAt: 'asc' }],
+    });
+    if (!invoices.length) {
+      throw new BadRequestException(
+        `${student.name} tidak punya tagihan terbuka untuk jenis ini — buat/generate tagihan dulu di menu Tagihan Siswa`,
+      );
+    }
+    const ids = invoices.map((i) => i.id);
+    const paidMap = await this.invoicePaidMap(ids);
+    const itemPaidRows = await this.prisma.paymentAllocation.groupBy({
+      by: ['itemId'],
+      where: {
+        invoiceId: { in: ids },
+        itemId: { not: null },
+        payment: { status: 'SETTLED' },
+      },
+      _sum: { amount: true },
+    });
+    const itemPaid = new Map(itemPaidRows.map((g) => [g.itemId, g._sum.amount ?? 0]));
+
+    // Target alokasi: item ber-kind cocok (tertua dulu). Tagihan manual lama yang
+    // itemnya tidak ber-kind tetap bisa dibayar lewat fallback level-invoice.
+    const targets: { invoiceId: string; itemId?: string; remaining: number }[] = [];
+    for (const inv of invoices) {
+      let invRem = inv.amount - (paidMap.get(inv.id) ?? 0);
+      if (invRem <= 0) continue;
+      const kindItems = inv.items.filter((i) => i.kind === kind);
+      if (kindItems.length) {
+        for (const it of kindItems) {
+          if (invRem <= 0) break;
+          const rem = Math.min(it.amount - (itemPaid.get(it.id) ?? 0), invRem);
+          if (rem > 0) {
+            targets.push({ invoiceId: inv.id, itemId: it.id, remaining: rem });
+            invRem -= rem;
+          }
+        }
+      } else if (inv.kind === kind) {
+        targets.push({ invoiceId: inv.id, remaining: invRem });
+      }
+    }
+    const totalRemaining = targets.reduce((sum, t) => sum + t.remaining, 0);
+    if (!targets.length || totalRemaining <= 0) {
+      throw new BadRequestException(
+        `Tidak ada sisa tagihan ${student.name} untuk jenis ini`,
+      );
+    }
+    if (dto.amount > totalRemaining) {
+      throw new BadRequestException(
+        `Nominal melebihi sisa tagihan ${student.name} untuk jenis ini (sisa Rp${totalRemaining.toLocaleString('id-ID')})`,
+      );
+    }
+
+    // Isi target tertua dulu sampai nominal habis.
+    let left = dto.amount;
+    const allocations: { invoiceId: string; itemId?: string; amount: number }[] = [];
+    for (const t of targets) {
+      if (left <= 0) break;
+      const amt = Math.min(left, t.remaining);
+      allocations.push({
+        invoiceId: t.invoiceId,
+        ...(t.itemId ? { itemId: t.itemId } : {}),
+        amount: amt,
+      });
+      left -= amt;
+    }
+
+    return this.recordBillingPayment(
+      {
+        invoiceId: allocations[0]!.invoiceId,
+        ...(dto.cashAccountId ? { cashAccountId: dto.cashAccountId } : {}),
+        ...(dto.method ? { method: dto.method } : {}),
+        ...(dto.paidAt ? { paidAt: dto.paidAt } : {}),
+        ...(dto.note ? { note: dto.note } : {}),
+        allocations,
+      },
+      actorId,
+    );
+  }
+
   async recordBillingPayment(dto: RecordBillingPaymentDto, actorId: string) {
     const invoiceIds = [...new Set(dto.allocations.map((a) => a.invoiceId))];
     const invoices = await this.prisma.invoice.findMany({
@@ -1435,6 +1537,7 @@ export class FinanceService {
           paidAt,
           verifiedBy: actorId,
           verifiedAt: paidAt,
+          verifyNote: dto.note ?? null,
           cashAccountId,
           allocations: {
             create: dto.allocations.map((a) => ({
@@ -1480,7 +1583,7 @@ export class FinanceService {
               categoryId: cat.id,
               amount: a.amount,
               occurredAt: paidAt,
-              description: `${inv.number} — ${a.item?.label ?? inv.title} · ${inv.student?.name ?? 'siswa'}`,
+              description: `${inv.number} — ${a.item?.label ?? inv.title} · ${inv.student?.name ?? 'siswa'}${dto.note ? ` · ${dto.note}` : ''}`,
               source: 'billing',
               paymentAllocationId: a.id,
               cashAccountId,

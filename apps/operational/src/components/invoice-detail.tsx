@@ -15,7 +15,7 @@ const fmtDate = (iso?: string | null) =>
     : '—';
 
 export const KINDS = [
-  { key: 'spp', label: 'SPP Bulanan' },
+  { key: 'spp', label: 'SPP' },
   { key: 'daftar_ulang', label: 'Daftar Ulang' },
   { key: 'dsp', label: 'DSP' },
   { key: 'seragam', label: 'Seragam' },

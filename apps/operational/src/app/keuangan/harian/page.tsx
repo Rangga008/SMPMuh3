@@ -9,17 +9,23 @@ import { PageTitle, Widget } from '@/components/widgets';
 import {
   createFinanceTransaction,
   deleteFinanceTransaction,
+  getStudentBills,
   issueReceipt,
   listAcademicYears,
   listFinanceCategories,
   listFinanceTransactions,
+  quickBillingPayment,
   updateFinanceTransaction,
   listCashAccounts,
   type AcademicYear,
   type CashAccountView,
   type FinanceCategory,
   type FinanceTransaction,
+  type PaymentReceipt,
 } from '@/lib/api';
+import type { StudentDto } from '@smpmuh3/types';
+import { StudentPicker } from '@/components/student-picker';
+import { ReceiptView } from '@/components/receipt-view';
 import { me } from '@/lib/api';
 import { PERMISSIONS } from '@smpmuh3/types';
 
@@ -33,6 +39,19 @@ const today = () => new Date().toISOString().slice(0, 10);
 const SRC_LABEL: Record<string, string> = {
   manual: 'Manual', spmb: 'SPMB', billing: 'Tagihan', expense: 'Pengeluaran',
   payroll: 'Payroll', savings: 'Tabungan', loan: 'Pinjaman', bank: 'Bank',
+};
+
+/** Kategori pemasukan yang terhubung ke tagihan siswa — memilihnya wajib pilih siswa,
+ *  pembayaran dialokasikan otomatis ke tagihan terbuka tertua (mis. SPP harian). */
+const BILL_KIND: Record<string, string> = {
+  spmb_spp: 'spp',
+  spmb_dsp: 'dsp',
+  spmb_seragam: 'seragam',
+  kat: 'kat',
+  daftar_ulang: 'daftar_ulang',
+};
+const KIND_LABEL: Record<string, string> = {
+  spp: 'SPP', dsp: 'DSP', seragam: 'Seragam', kat: 'KAT', daftar_ulang: 'Daftar Ulang',
 };
 
 export default function HarianPage() {
@@ -60,6 +79,10 @@ export default function HarianPage() {
   // Quick entry (modal)
   const [qModal, setQModal] = useState(false);
   const [qType, setQType] = useState<'EXPENSE' | 'INCOME'>('EXPENSE');
+  const [qCatId, setQCatId] = useState('');
+  const [qStudent, setQStudent] = useState<StudentDto | null>(null);
+  const [qSisa, setQSisa] = useState<number | null>(null);
+  const [receipt, setReceipt] = useState<PaymentReceipt | null>(null);
 
   // Modal
   const [txModal, setTxModal] = useState<FinanceTransaction | null>(null);
@@ -121,9 +144,66 @@ export default function HarianPage() {
     }
   }
 
+  // Kategori terpilih terhubung ke jenis tagihan siswa? (hanya pemasukan)
+  const qKind = qType === 'INCOME'
+    ? BILL_KIND[categories.find((c) => c.id === qCatId)?.key ?? ''] ?? null
+    : null;
+
+  // Muat sisa tagihan siswa untuk jenis ini — bendahara langsung tahu posisi piutangnya.
+  useEffect(() => {
+    if (!qStudent || !qKind) {
+      setQSisa(null);
+      return;
+    }
+    let live = true;
+    getStudentBills(qStudent.id)
+      .then((r) => {
+        if (!live) return;
+        const open = r.bills.filter((b) => b.status === 'OPEN' || b.status === 'PARTIAL');
+        const sisa = open
+          .filter((b) => b.kind === qKind || (b.items ?? []).some((i) => i.kind === qKind))
+          .reduce((sum, b) => sum + b.remaining, 0);
+        setQSisa(sisa);
+      })
+      .catch(() => live && setQSisa(null));
+    return () => { live = false; };
+  }, [qStudent, qKind]);
+
   function onQuickAdd(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
+
+    // Kategori tagihan siswa (SPP dsb.) → lewat jalur alokasi tagihan, bukan transaksi manual.
+    if (qKind) {
+      if (!qStudent) {
+        setError('Pilih siswa dulu — pembayaran kategori ini wajib terhubung ke siswa.');
+        return;
+      }
+      let rcp: PaymentReceipt | null = null;
+      void run(
+        async () => {
+          rcp = await quickBillingPayment({
+            studentId: qStudent.id,
+            kind: qKind,
+            amount: Number(f.get('amount')),
+            ...(f.get('occurredAt') ? { paidAt: String(f.get('occurredAt')) } : {}),
+            ...(f.get('cashAccountId') ? { cashAccountId: String(f.get('cashAccountId')) } : {}),
+            ...(f.get('description') ? { note: String(f.get('description')) } : {}),
+          });
+          return rcp;
+        },
+        `Pembayaran ${KIND_LABEL[qKind] ?? qKind} ${qStudent.name} tercatat — tagihan siswa ikut berkurang.`,
+      ).then((ok) => {
+        if (ok) {
+          setQModal(false);
+          setQStudent(null);
+          setQCatId('');
+          if (rcp) setReceipt(rcp);
+        }
+      });
+      return;
+    }
+
     void run(
       () =>
         createFinanceTransaction({
@@ -173,7 +253,7 @@ export default function HarianPage() {
         subtitle="Catat pemasukan & pengeluaran harian — pemberian tamu, ATK, dsb."
         actions={
           canManage ? (
-            <Button size="sm" onClick={async () => setQModal(true)}>+ Catat Transaksi</Button>
+            <Button size="sm" onClick={async () => { setError(null); setQModal(true); }}>+ Catat Transaksi</Button>
           ) : undefined
         }
       />
@@ -187,15 +267,19 @@ export default function HarianPage() {
       {/* Modal catat transaksi */}
       <Modal open={qModal} onClose={() => setQModal(false)} title="Catat Transaksi">
         <form onSubmit={onQuickAdd} className="grid gap-4">
+          {error ? (
+            <p role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-sm font-medium text-red-700">{error}</p>
+          ) : null}
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Jenis">
-              <Select name="type" value={qType} onChange={(e) => setQType(e.target.value as 'EXPENSE' | 'INCOME')}>
+              <Select name="type" value={qType} onChange={(e) => { setQType(e.target.value as 'EXPENSE' | 'INCOME'); setQCatId(''); setQStudent(null); }}>
                 <option value="EXPENSE">Pengeluaran</option>
                 <option value="INCOME">Pemasukan</option>
               </Select>
             </Field>
-            <Field label="Kategori">
-              <Select key={qType} name="categoryId" required defaultValue="" searchable>
+            <Field label="Kategori" hint={qKind ? 'Kategori tagihan siswa — wajib pilih siswa di bawah.' : undefined}>
+              <Select key={qType} name="categoryId" required value={qCatId} searchable
+                onChange={(e) => { setQCatId(e.target.value); setQStudent(null); }}>
                 <option value="" disabled>Pilih…</option>
                 {quickCats.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
               </Select>
@@ -209,8 +293,23 @@ export default function HarianPage() {
               <Input name="occurredAt" type="date" defaultValue={today()} />
             </Field>
           </div>
+          {qKind ? (
+            <div className="rounded-2xl border border-primary-200 bg-primary-50/60 p-3.5">
+              <Field label={`Siswa — pembayaran ${KIND_LABEL[qKind] ?? qKind}`}
+                hint="Otomatis dialokasikan ke tagihan terbuka tertua — cocok untuk SPP harian/cicilan.">
+                <StudentPicker value={qStudent} onChange={setQStudent} />
+              </Field>
+              {qStudent && qSisa !== null ? (
+                <p className={`mt-2 text-xs font-bold ${qSisa > 0 ? 'text-primary-800' : 'text-amber-700'}`}>
+                  {qSisa > 0
+                    ? `Sisa tagihan ${KIND_LABEL[qKind] ?? qKind} ${qStudent.name}: Rp${qSisa.toLocaleString('id-ID')}`
+                    : `${qStudent.name} tidak punya tagihan ${KIND_LABEL[qKind] ?? qKind} terbuka — buat dulu di menu Tagihan Siswa.`}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
           <Field label="Uraian">
-            <Input name="description" placeholder="mis. Pemberian tamu, beli ATK…" />
+            <Input name="description" placeholder={qKind ? 'mis. cicilan SPP harian…' : 'mis. Pemberian tamu, beli ATK…'} />
           </Field>
           <Field label="Kas" hint="Kosong = akun default">
             <Select name="cashAccountId" defaultValue="" searchable>
@@ -420,6 +519,10 @@ export default function HarianPage() {
             ) : null}
           </div>
         ) : null}
+      </Modal>
+      {/* Modal kwitansi pembayaran siswa — langsung bisa dicetak/dikirim WA */}
+      <Modal open={receipt !== null} onClose={() => setReceipt(null)} title="Kwitansi Pembayaran">
+        {receipt ? <ReceiptView receipt={receipt} /> : null}
       </Modal>
           {dialog}
       </Shell>

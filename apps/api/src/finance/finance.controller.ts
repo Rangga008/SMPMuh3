@@ -22,6 +22,7 @@ import {
   CreateInvoiceDto,
   CreateSavingsDto,
   GenerateBillingDto,
+  QuickBillingPaymentDto,
   RecordBillingPaymentDto,
   UpdateCashAccountDto,
   UpdateExpenseDto,
@@ -390,6 +391,16 @@ export class FinanceController {
   }
 
   /** Terima pembayaran siswa — bisa split ke beberapa komponen/invoice. */
+  /** Pembayaran cepat per siswa+jenis (SPP harian dsb.) — alokasi otomatis. */
+  @Post('billing/quick-payment')
+  @RequirePermission(PERMISSIONS.FINANCE_MANAGE)
+  quickBillingPayment(
+    @Body() dto: QuickBillingPaymentDto,
+    @CurrentUser() user: AuthUser,
+  ) {
+    return this.finance.quickBillingPayment(dto, user.id);
+  }
+
   @Post('billing/payments')
   @RequirePermission(PERMISSIONS.FINANCE_MANAGE)
   recordBillingPayment(

@@ -216,7 +216,7 @@ export const spmbConfig: SpmbConfig = {
       stage: 'Saat daftar ulang di sekolah',
     },
     {
-      label: 'SPP Bulanan',
+      label: 'SPP',
       amount: 250_000,
       stage: 'Per bulan setelah diterima',
       note: 'ditagihkan rutin setiap bulan',
