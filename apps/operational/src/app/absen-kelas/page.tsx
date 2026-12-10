@@ -91,7 +91,11 @@ function AbsenKelasInner() {
   });
   const [sessions, setSessions] = useState<TeacherSession[]>([]);
   const [schedErr, setSchedErr] = useState<string | null>(null);
-  const [weekSessions, setWeekSessions] = useState<Record<string, TeacherSession[] | undefined>>({});
+  /** Pola jadwal mingguan berulang per hari-dalam-minggu (0=Min..6=Sab) —
+   *  dimuat SEKALI per buka halaman. Jadwal mengajar memang berulang mingguan,
+   *  jadi titik strip untuk pekan/bulan mana pun sah dari pola ini — tanpa
+   *  membanjiri API dengan prefetch per tanggal. */
+  const [weekPattern, setWeekPattern] = useState<Record<number, TeacherSession[]>>({});
   const [classId, setClassId] = useState('');
   const [rows, setRows] = useState<ClassAttendanceRow[]>([]);
   const [search, setSearch] = useState('');
@@ -141,37 +145,42 @@ function AbsenKelasInner() {
       .then((r) => {
         if (!live) return;
         setSessions(r.sessions);
-        setWeekSessions((m) => ({ ...m, [date]: r.sessions }));
       })
       .catch((e) => {
         if (!live) return;
         setSessions([]);
-        setSchedErr(e instanceof ApiError ? e.message : 'Gagal memuat jadwal.');
+        setSchedErr(
+          e instanceof ApiError
+            ? /too many/i.test(e.message)
+              ? 'Terlalu banyak permintaan ke server dalam semenit terakhir — tunggu ±1 menit lalu muat ulang halaman.'
+              : e.message
+            : 'Gagal memuat jadwal.',
+        );
       });
     return () => { live = false; };
   }, [date]);
 
-  // Prefetch titik jadwal untuk strip pekan — seperti aplikasi HP.
+  // Pola mingguan — SATU kali per buka halaman (6 request total, bukan per
+  // navigasi tanggal). Kegagalan disimpan sebagai [] supaya tidak membentuk
+  // loop permintaan ulang tak berujung.
   useEffect(() => {
     let live = true;
-    const missing = weekDays.filter((d) => weekSessions[d] === undefined && d !== date);
-    if (!missing.length) return;
+    const monday = weekStartIso(todayIso());
+    const days = Array.from({ length: 6 }, (_, i) => shift(monday, i));
     Promise.all(
-      missing.map((d) =>
+      days.map((d) =>
         getMyTeachingToday(d)
-          .then((r) => [d, r.sessions] as const)
-          .catch(() => [d, undefined] as const),
+          .then((r) => [parseIso(d).getDay(), r.sessions] as const)
+          .catch(() => [parseIso(d).getDay(), [] as TeacherSession[]] as const),
       ),
     ).then((pairs) => {
       if (!live) return;
-      setWeekSessions((m) => {
-        const next = { ...m };
-        for (const [d, ss] of pairs) next[d] = ss as TeacherSession[] | undefined;
-        return next;
-      });
+      const pattern: Record<number, TeacherSession[]> = {};
+      for (const [dow, ss] of pairs) pattern[dow] = ss;
+      setWeekPattern(pattern);
     });
     return () => { live = false; };
-  }, [weekDays, weekSessions, date]);
+  }, []);
 
   const pickSeq = useRef(0);
   const pickClass = useCallback(
@@ -239,7 +248,6 @@ function AbsenKelasInner() {
       // Segarkan status terabsen di kartu jadwal.
       getMyTeachingToday(date).then((r) => {
         setSessions(r.sessions);
-        setWeekSessions((m) => ({ ...m, [date]: r.sessions }));
       }).catch(() => {});
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Gagal menyimpan.');
@@ -289,7 +297,7 @@ function AbsenKelasInner() {
             {weekDays.map((d) => {
               const dt = parseIso(d);
               const active = d === date;
-              const hasSession = (weekSessions[d]?.length ?? 0) > 0;
+              const hasSession = (weekPattern[parseIso(d).getDay()]?.length ?? 0) > 0;
               return (
                 <button
                   key={d}
