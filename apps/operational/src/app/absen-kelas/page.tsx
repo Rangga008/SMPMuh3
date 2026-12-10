@@ -60,6 +60,16 @@ const STATUS_ACTIVE_CLS: Record<string, string> = {
   ABSENT: 'bg-red-600 text-white border-red-600',
 };
 
+/** Pecah 'yyyy-mm' — aman untuk noUncheckedIndexedAccess. */
+const parseYm = (ym: string): [number, number] => {
+  const parts = ym.split('-').map(Number);
+  return [parts[0] ?? 1970, parts[1] ?? 1];
+};
+const monthLabel = (ym: string) => {
+  const [y, m] = parseYm(ym);
+  return `${MONTHS_FULL[m - 1]} ${y}`;
+};
+
 /** Senin pertama pekan (Sen–Sab) yang memuat tanggal iso. */
 const weekStartIso = (iso: string) => {
   const d = parseIso(iso);
@@ -99,6 +109,17 @@ function AbsenKelasInner() {
     const start = weekStartIso(date);
     return Array.from({ length: 6 }, (_, i) => shift(start, i));
   }, [date]);
+
+  // Opsi bulan untuk picker — 12 ke belakang s.d. 12 ke depan (pola aplikasi HP).
+  const monthOptions = useMemo(() => {
+    const now = new Date();
+    const out: string[] = [];
+    for (let i = -12; i <= 12; i++) {
+      const d = new Date(now.getFullYear(), now.getMonth() + i, 1);
+      out.push(isoLocal(d).slice(0, 7));
+    }
+    return out;
+  }, []);
 
   // Daftar kelas — sekali per sesi.
   useEffect(() => {
@@ -239,16 +260,21 @@ function AbsenKelasInner() {
 
   return (
     <Shell>
-      {/* Kolom tengah ala aplikasi HP — nyaman di layar ponsel maupun desktop. */}
-      <div className="mx-auto w-full max-w-2xl">
-        <p className="mb-1 text-center text-xl font-extrabold text-sand-900">Absen Kelas</p>
-        <p className="mb-4 text-center text-xs text-sand-500">
+      {/* Mobile: kolom tengah ala aplikasi. Desktop (lg+): lebar penuh
+          master-detail — pemilihan tanggal/sesi di kiri, roster di kanan. */}
+      <div className="mx-auto w-full max-w-2xl lg:max-w-6xl">
+        <p className="mb-1 text-center text-xl font-extrabold text-sand-900 lg:text-left">Absen Kelas</p>
+        <p className="mb-4 text-center text-xs text-sand-500 lg:text-left">
           Ketuk tanggal, pilih kelas dari jadwal Anda, lalu tandai siswa yang tidak hadir.
         </p>
 
         {error ? <p role="alert" className="mb-4 rounded-xl bg-red-50 px-4 py-3 text-sm font-medium text-red-700">{error}</p> : null}
         {notice ? <p role="status" className="mb-4 rounded-xl bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-700">{notice}</p> : null}
 
+        <div className="lg:grid lg:grid-cols-[minmax(340px,400px),1fr] lg:items-start lg:gap-6">
+        {/* Kolom kiri — pemilihan tanggal + sesi. Di mobile tersembunyi saat
+            roster terbuka; di desktop selalu tampil (master-detail). */}
+        <div className={cn(classId && 'hidden lg:block', 'lg:sticky lg:top-4')}>
         {/* Strip tanggal ala HP — sepekan Sen–Sab, titik = ada jadwal. */}
         <div className="mb-2 flex items-center gap-1.5">
           <button
@@ -296,23 +322,42 @@ function AbsenKelasInner() {
           </button>
         </div>
 
-        {/* Tanggal terpilih — ketuk untuk buka date picker. */}
-        <label className="mb-5 block cursor-pointer text-center">
-          <span className="text-sm font-bold text-sand-700">
-            {sessions.length ? `${sessions.length} jadwal pada ` : ''}{fmtDateLong(isToday ? today : date)}
-            {isToday ? <span className="ml-1.5 rounded-full bg-primary-100 px-2 py-0.5 text-[10px] font-extrabold uppercase text-primary-700">Hari ini</span> : null}
-          </span>
-          <input
-            type="date"
-            value={date}
-            onChange={(e) => changeDate(e.target.value)}
-            className="sr-only"
-            aria-label="Pilih tanggal absen"
-          />
-        </label>
+        {/* Tanggal terpilih + picker bulan — lompat jauh tanpa panah berkali-kali. */}
+        <div className="mb-5 flex items-center justify-center gap-2 lg:justify-start">
+          <label className="cursor-pointer">
+            <span className="text-sm font-bold text-sand-700">
+              {sessions.length ? `${sessions.length} jadwal pada ` : ''}{fmtDateLong(isToday ? today : date)}
+              {isToday ? <span className="ml-1.5 rounded-full bg-primary-100 px-2 py-0.5 text-[10px] font-extrabold uppercase text-primary-700">Hari ini</span> : null}
+            </span>
+            <input
+              type="date"
+              value={date}
+              onChange={(e) => changeDate(e.target.value)}
+              className="sr-only"
+              aria-label="Pilih tanggal absen"
+            />
+          </label>
+          <select
+            value={date.slice(0, 7)}
+            onChange={(e) => {
+              // Lompat ke bulan lain — tanggal dipertahankan, dijepit ke akhir bulan.
+              const [y, m] = parseYm(e.target.value);
+              const lastDay = new Date(y, m, 0).getDate();
+              const day = Math.min(Number(date.slice(8)), lastDay);
+              changeDate(`${e.target.value}-${String(day).padStart(2, '0')}`);
+            }}
+            className="rounded-lg border border-sand-200 bg-white px-2 py-1 text-xs font-semibold text-sand-600 shadow-sm"
+            aria-label="Pilih bulan"
+          >
+            {monthOptions.map((ym) => (
+              <option key={ym} value={ym}>{monthLabel(ym)}</option>
+            ))}
+          </select>
+        </div>
 
-        {/* Daftar sesi / form absen */}
-        {!classId ? (
+        {/* Daftar sesi — di mobile tampil saat belum memilih; di desktop
+            selalu tampil di kolom kiri sebagai panel master. */}
+        <div className={cn(classId && 'hidden lg:block')}>
           <>
             {sessions.length === 0 ? (
               <div className="rounded-2xl border border-sand-200 bg-white p-6 text-center shadow-card">
@@ -397,7 +442,13 @@ function AbsenKelasInner() {
               </div>
             ) : null}
           </>
-        ) : (
+        </div>
+        </div>
+
+        {/* Kolom kanan — roster absen. Mobile: hanya saat kelas dipilih;
+            desktop: selalu tampil, placeholder sebelum memilih. */}
+        <div className={cn(!classId && 'hidden lg:block')}>
+        {classId ? (
           <>
             {/* Chip sesi ala HP — pindah kelas tanpa kembali */}
             {sessions.length > 1 || !pickedSession ? (
@@ -580,7 +631,15 @@ function AbsenKelasInner() {
               <p className="py-8 text-center text-sm text-sand-500">Tidak ada siswa di kelas ini.</p>
             )}
           </>
+        ) : (
+          <div className="hidden min-h-72 flex-col items-center justify-center rounded-2xl border border-dashed border-sand-300 bg-sand-50/60 p-8 text-center lg:flex">
+            <span aria-hidden className="text-3xl opacity-40">👈</span>
+            <p className="mt-2 text-sm font-semibold text-sand-500">Pilih sesi di panel kiri untuk mulai mengabsen.</p>
+            <p className="mt-1 text-xs text-sand-400">Tanggal dan jadwal bisa diganti kapan saja tanpa kehilangan isian.</p>
+          </div>
         )}
+        </div>
+        </div>
       </div>
       {dialog}
     </Shell>

@@ -161,7 +161,7 @@ export default function JadwalMengajarPage() {
 
   return (
     <Shell>
-      <div className="mx-auto w-full max-w-2xl px-3 pb-24 pt-4 sm:px-4">
+      <div className="mx-auto w-full max-w-2xl px-3 pb-24 pt-4 sm:px-4 lg:max-w-4xl">
         {/* Kepala ala HP — judul + picker bulan + muat ulang */}
         <div className="flex items-center justify-between gap-2">
           <div>
@@ -276,7 +276,7 @@ export default function JadwalMengajarPage() {
                   <p className="mt-2 text-sm text-sand-400">Hari ini kosong — tidak ada sesi mengajar.</p>
                 </div>
               ) : (
-                <div className="mt-3 space-y-3">
+                <div className="mt-3 grid gap-3 lg:grid-cols-2">
                   {sessions.map((s, i) => (
                     <SessionCard key={`${s.assignmentId}-${s.startMinute}-${i}`} session={s} date={selected} />
                   ))}
